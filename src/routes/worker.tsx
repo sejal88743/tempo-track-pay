@@ -87,6 +87,14 @@ function WorkerPage() {
 
   const settings = getSettings();
 
+  const getTargetMonthPrefix = () => {
+    const s = getSettings();
+    if (s.selected_month && /^\d{4}-\d{2}$/.test(s.selected_month)) {
+      return s.selected_month;
+    }
+    return todayString().slice(0, 7);
+  };
+
   // Silent GPS check — runs on mount and on retry.
   const checkGps = useCallback(async (): Promise<"ok" | "denied" | "outside"> => {
     setGpsStatus("checking");
@@ -404,14 +412,6 @@ function WorkerPage() {
       longitude: lng,
       accuracy_meters: acc,
     });
-
-    const getTargetMonthPrefix = () => {
-      const s = getSettings();
-      if (s.selected_month && /^\d{4}-\d{2}$/.test(s.selected_month)) {
-        return s.selected_month;
-      }
-      return todayString().slice(0, 7);
-    };
 
     // Calculate this month's present count (deduplicated by date)
     const monthPrefix = getTargetMonthPrefix();
