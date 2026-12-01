@@ -1,4 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
+import { createRouteMeta } from "@/lib/route-meta";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,7 +25,12 @@ import { getSettings, isAdminLoggedIn, refreshCloud, setAdminLoggedIn, hydrate }
 import { loadModels, captureDescriptor, distance } from "@/lib/face-recognition";
 
 export const Route = createFileRoute("/login")({
-  head: () => ({ meta: [{ title: "Admin Login — Transport Staff" }] }),
+  head: () => ({
+    meta: createRouteMeta(
+      "Admin Login | Tempo Track Pay",
+      "Sign in to manage transport staff attendance, salaries, assignments, and team records.",
+    ),
+  }),
   component: LoginPage,
 });
 
@@ -32,6 +39,8 @@ type Facing = "user" | "environment";
 
 function LoginPage() {
   const navigate = useNavigate();
+  const runAdminLogin = useServerFn(adminLogin);
+  const runAdminFaceLogin = useServerFn(adminFaceLogin);
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [mode, setMode] = useState<LoginMode>("face");
   const [pw, setPw] = useState("");
@@ -135,7 +144,7 @@ function LoginPage() {
                   setFaceStatus("✅ Admin Face Verified! App khul raha hai...");
 
                   try {
-                    await adminFaceLogin({ descriptor: Array.from(desc) });
+                    await runAdminFaceLogin({ data: { descriptor: Array.from(desc) } });
                   } catch {
                     // Fallback to local session if offline
                   }
@@ -192,7 +201,7 @@ function LoginPage() {
     ).trim();
 
     try {
-      await adminLogin({ password: inputClean });
+      await runAdminLogin({ data: { password: inputClean } });
       setAdminLoggedIn(true);
       await refreshCloud();
       toast.success("Welcome, Admin!");

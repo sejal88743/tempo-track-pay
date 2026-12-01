@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createRouteMeta } from "@/lib/route-meta";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -39,7 +40,12 @@ import { getCurrentPosition, isWithinFence, warmupLocation } from "@/lib/locatio
 type Step = "scan" | "locating" | "face-camera" | "face-enrollcamera" | "confirm" | "done";
 
 export const Route = createFileRoute("/worker")({
-  head: () => ({ meta: [{ title: "Worker Attendance — Transport Staff" }] }),
+  head: () => ({
+    meta: createRouteMeta(
+      "Worker Attendance | Tempo Track Pay",
+      "Workers can mark attendance by face scan and review their recent attendance records.",
+    ),
+  }),
   component: WorkerPage,
 });
 

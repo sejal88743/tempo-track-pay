@@ -25,17 +25,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         name: "twitter:description",
         content: "Employee attendance, salary, advances, leaves, and tempo management system",
       },
-      {
-        property: "og:image",
-        content:
-          "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/bf8aae00-529e-471a-b0f9-40828091b703/id-preview-e22c9100--becfce38-fe33-4521-a7f4-db1cc90920eb.lovable.app-1780909053088.png",
-      },
-      {
-        name: "twitter:image",
-        content:
-          "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/bf8aae00-529e-471a-b0f9-40828091b703/id-preview-e22c9100--becfce38-fe33-4521-a7f4-db1cc90920eb.lovable.app-1780909053088.png",
-      },
-      { name: "twitter:card", content: "summary_large_image" },
+      { name: "twitter:card", content: "summary" },
       { property: "og:type", content: "website" },
     ],
     links: [
@@ -60,7 +50,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   errorComponent: ({ error }) => (
     <div className="p-6">
       <h1 className="text-xl font-semibold">Something went wrong</h1>
-      <p className="text-sm text-muted-foreground mt-2">{error.message}</p>
+      <p className="text-sm text-muted-foreground mt-2">
+        {error instanceof Error ? error.message : "An unexpected error occurred."}
+      </p>
     </div>
   ),
 });

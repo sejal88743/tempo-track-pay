@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { createRouteMeta } from "@/lib/route-meta";
 import { useState, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -37,7 +38,15 @@ function saveAssignments(a: Assignment[]) {
   localStorage.setItem(STORE_KEY, JSON.stringify(a));
 }
 
-export const Route = createFileRoute("/_admin/assignments")({ component: AssignmentsPage });
+export const Route = createFileRoute("/_admin/assignments")({
+  head: () => ({
+    meta: createRouteMeta(
+      "Tempo Assignments | Tempo Track Pay",
+      "Assign transport staff to tempos and review daily driver and crew assignments.",
+    ),
+  }),
+  component: AssignmentsPage,
+});
 
 function AssignmentsPage() {
   const syncVersion = useCloudSync();

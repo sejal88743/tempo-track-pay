@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { createRouteMeta } from "@/lib/route-meta";
 import { useMemo } from "react";
 import { Card } from "@/components/ui/card";
 import {
@@ -20,7 +21,15 @@ import {
   useCloudSync,
 } from "@/lib/store";
 
-export const Route = createFileRoute("/_admin/dashboard")({ component: Dashboard });
+export const Route = createFileRoute("/_admin/dashboard")({
+  head: () => ({
+    meta: createRouteMeta(
+      "Admin Dashboard | Tempo Track Pay",
+      "View transport staff attendance, payroll, leave, and advance summaries.",
+    ),
+  }),
+  component: Dashboard,
+});
 
 function Stat({
   icon: Icon,

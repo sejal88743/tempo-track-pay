@@ -1,4 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
+import { createRouteMeta } from "@/lib/route-meta";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,7 +27,15 @@ import { createMasterSpreadsheet } from "@/lib/sheets-gateway.functions";
 import { syncAll } from "@/lib/sync";
 import { AdminFaceEnrollDialog } from "@/components/AdminFaceEnrollDialog";
 
-export const Route = createFileRoute("/_admin/settings")({ component: SettingsPage });
+export const Route = createFileRoute("/_admin/settings")({
+  head: () => ({
+    meta: createRouteMeta(
+      "System Settings | Tempo Track Pay",
+      "Configure attendance rules, office location, biometric setup, and connected spreadsheet settings.",
+    ),
+  }),
+  component: SettingsPage,
+});
 
 const DEFAULT_SCHEDULE: AttendanceSchedule = {
   morning_start: "08:30",
@@ -36,6 +46,7 @@ const DEFAULT_SCHEDULE: AttendanceSchedule = {
 };
 
 function SettingsPage() {
+  const createSpreadsheet = useServerFn(createMasterSpreadsheet);
   const [newPassword, setNewPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [settings, setSettings] = useState(getSettings());
@@ -120,7 +131,7 @@ function SettingsPage() {
   const createSheet = async () => {
     setSyncLoading(true);
     try {
-      const res = await createMasterSpreadsheet({ title: "Transport Staff" });
+      const res = await createSpreadsheet({ data: { title: "Transport Staff" } });
       if (!res.ok || !res.spreadsheetId) {
         toast.error(res.error || "Sheets integration configure nahi hai");
         return;

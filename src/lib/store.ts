@@ -5,6 +5,7 @@
 
 import { sb, getDeviceId } from "./supabase-browser";
 import { useSyncExternalStore } from "react";
+import type { TablesInsert } from "@/integrations/supabase/types";
 
 // ---------- types ----------
 
@@ -343,7 +344,7 @@ function dbToEmployee(r: Row): Employee {
     face_descriptor: Array.isArray(r.face_descriptor) ? (r.face_descriptor as number[]) : undefined,
   };
 }
-function employeeToDb(e: Employee): Row {
+function employeeToDb(e: Employee): TablesInsert<"employees"> {
   const rolesArr = [e.role, ...(e.extra_roles ?? [])];
   return {
     id: e.id,
@@ -420,7 +421,7 @@ function dbToLeave(r: Row): Leave {
     status: r.status,
   };
 }
-function leaveToDb(l: Leave): Row {
+function leaveToDb(l: Leave): TablesInsert<"leaves"> {
   return {
     id: l.id,
     employee_id: l.employee_id,
@@ -444,7 +445,7 @@ function dbToAdvance(r: Row): Advance {
     deducted_month: r.deducted_in_month ?? undefined,
   };
 }
-function advanceToDb(a: Advance): Row {
+function advanceToDb(a: Advance): TablesInsert<"advances"> {
   return {
     id: a.id,
     employee_id: a.employee_id,
@@ -476,14 +477,14 @@ function dbToSalary(r: Row): SalaryRecord {
     final_salary: Number(r.final_salary),
   };
 }
-function salaryToDb(s: SalaryRecord): Row {
+function salaryToDb(s: SalaryRecord): TablesInsert<"salaries"> {
   return { ...s };
 }
 
 function dbToTempo(r: Row): Tempo {
   return { id: r.id, vehicle_number: r.vehicle_number, active: !!r.active };
 }
-function tempoToDb(t: Tempo): Row {
+function tempoToDb(t: Tempo): TablesInsert<"tempos"> {
   return { id: t.id, vehicle_number: t.vehicle_number, active: t.active };
 }
 
@@ -983,12 +984,17 @@ function ensureRealtimeSubscription() {
         if (payload.senderDeviceId && payload.senderDeviceId === getDeviceId()) {
           return;
         }
+        const mutationData =
+          payload.data && !Array.isArray(payload.data) ? payload.data : undefined;
 
         if (payload.table === "attendance") {
           if (payload.action === "delete" && payload.id) {
             applyAttendanceDelete(cache.attendance, payload.id);
-          } else if (payload.action === "upsert" && payload.data) {
-            applyAttendanceUpsert(cache.attendance, payload.data);
+          } else if (payload.action === "upsert" && mutationData) {
+            applyAttendanceUpsert(
+              cache.attendance,
+              mutationData as unknown as AttendanceRecord,
+            );
           } else {
             void deltaSync();
           }
@@ -996,8 +1002,8 @@ function ensureRealtimeSubscription() {
         } else if (payload.table === "employees") {
           if (payload.action === "delete" && payload.id) {
             applyDelete(cache.employees, payload.id);
-          } else if (payload.action === "upsert" && payload.data) {
-            applyUpsert(cache.employees, payload.data);
+          } else if (payload.action === "upsert" && mutationData) {
+            applyUpsert(cache.employees, mutationData as unknown as Employee);
           } else {
             void deltaSync();
           }
@@ -1005,8 +1011,8 @@ function ensureRealtimeSubscription() {
         } else if (payload.table === "leaves") {
           if (payload.action === "delete" && payload.id) {
             applyDelete(cache.leaves, payload.id);
-          } else if (payload.action === "upsert" && payload.data) {
-            applyUpsert(cache.leaves, payload.data);
+          } else if (payload.action === "upsert" && mutationData) {
+            applyUpsert(cache.leaves, mutationData as unknown as Leave);
           } else {
             void deltaSync();
           }
@@ -1014,8 +1020,8 @@ function ensureRealtimeSubscription() {
         } else if (payload.table === "advances") {
           if (payload.action === "delete" && payload.id) {
             applyDelete(cache.advances, payload.id);
-          } else if (payload.action === "upsert" && payload.data) {
-            applyUpsert(cache.advances, payload.data);
+          } else if (payload.action === "upsert" && mutationData) {
+            applyUpsert(cache.advances, mutationData as unknown as Advance);
           } else {
             void deltaSync();
           }
@@ -1023,8 +1029,8 @@ function ensureRealtimeSubscription() {
         } else if (payload.table === "salaries") {
           if (payload.action === "delete" && payload.id) {
             applyDelete(cache.salaries, payload.id);
-          } else if (payload.action === "upsert" && payload.data) {
-            applyUpsert(cache.salaries, payload.data);
+          } else if (payload.action === "upsert" && mutationData) {
+            applyUpsert(cache.salaries, mutationData as unknown as SalaryRecord);
           } else {
             void deltaSync();
           }
@@ -1032,15 +1038,18 @@ function ensureRealtimeSubscription() {
         } else if (payload.table === "tempos") {
           if (payload.action === "delete" && payload.id) {
             applyDelete(cache.tempos, payload.id);
-          } else if (payload.action === "upsert" && payload.data) {
-            applyUpsert(cache.tempos, payload.data);
+          } else if (payload.action === "upsert" && mutationData) {
+            applyUpsert(cache.tempos, mutationData as unknown as Tempo);
           } else {
             void deltaSync();
           }
           cache.tempos = [...cache.tempos];
         } else if (payload.table === "settings") {
-          if (payload.data) {
-            cache.settings = { ...DEFAULT_SETTINGS, ...payload.data };
+          if (mutationData) {
+            cache.settings = {
+              ...DEFAULT_SETTINGS,
+              ...(mutationData as Partial<AppSettings>),
+            };
           } else {
             void deltaSync();
           }
@@ -1366,9 +1375,15 @@ export async function pushAttendanceRowsBatch(
   // Queue into pending offline queue immediately
   dedupedRows.forEach(queuePending);
 
-  const payloads = dedupedRows.map((r) => {
+  const payloads = dedupedRows.map((r): TablesInsert<"attendance"> => {
     const { id: _id, ...p } = r;
-    return p;
+    return {
+      ...p,
+      employee_id: p.employee_id,
+      attendance_date: normalizeDate(p.attendance_date),
+      shift: p.shift || "morning",
+      status: p.status as TablesInsert<"attendance">["status"],
+    };
   });
 
   let savedCount = 0;

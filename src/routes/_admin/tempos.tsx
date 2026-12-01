@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { createRouteMeta } from "@/lib/route-meta";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,7 +26,15 @@ import { Pencil, Trash2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { getTempos, upsertTempo, deleteTempo, newId, type Tempo } from "@/lib/store";
 
-export const Route = createFileRoute("/_admin/tempos")({ component: TemposPage });
+export const Route = createFileRoute("/_admin/tempos")({
+  head: () => ({
+    meta: createRouteMeta(
+      "Tempo Fleet | Tempo Track Pay",
+      "Manage company tempo vehicles, registration details, and active fleet records.",
+    ),
+  }),
+  component: TemposPage,
+});
 
 function TemposPage() {
   const [tempos, setTempos] = useState<Tempo[]>([]);

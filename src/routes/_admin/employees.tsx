@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createFileRoute } from "@tanstack/react-router";
+import { createRouteMeta } from "@/lib/route-meta";
 import { refreshCloud } from "@/lib/store";
 import { useState, useMemo, useRef } from "react";
 import { Button } from "@/components/ui/button";
@@ -55,7 +56,15 @@ import {
 } from "@/components/ui/alert-dialog";
 import { BiometricEnrollDialog } from "@/components/BiometricEnrollDialog";
 
-export const Route = createFileRoute("/_admin/employees")({ component: EmployeesPage });
+export const Route = createFileRoute("/_admin/employees")({
+  head: () => ({
+    meta: createRouteMeta(
+      "Employee Management | Tempo Track Pay",
+      "Manage employee profiles, roles, salaries, and biometric enrollment.",
+    ),
+  }),
+  component: EmployeesPage,
+});
 
 const empty = (): Partial<Employee> => ({
   active: true,

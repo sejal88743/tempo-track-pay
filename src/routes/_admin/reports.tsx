@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { createRouteMeta } from "@/lib/route-meta";
 import { useState, useMemo, useRef, useCallback, useEffect } from "react";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -55,7 +56,15 @@ import {
 } from "@/lib/store";
 import { useSortable, SortHeader } from "@/lib/use-sort";
 
-export const Route = createFileRoute("/_admin/reports")({ component: ReportsPage });
+export const Route = createFileRoute("/_admin/reports")({
+  head: () => ({
+    meta: createRouteMeta(
+      "Attendance and Payroll Reports | Tempo Track Pay",
+      "Review date-wise attendance and salary reports for transport staff.",
+    ),
+  }),
+  component: ReportsPage,
+});
 
 function toCsv(rows: Array<Record<string, unknown>>) {
   if (!rows.length) return "";
@@ -1842,7 +1851,6 @@ function YearlyAttendanceReport({ year, onSelectMonth }: YearlyAttendanceReportP
                 sort={ySort}
                 toggle={yToggle}
                 className="text-center font-bold text-green-700 bg-green-50/50 dark:bg-green-950/20"
-                align="center"
               />
               <SortHeader
                 label="Total A"
@@ -1850,7 +1858,6 @@ function YearlyAttendanceReport({ year, onSelectMonth }: YearlyAttendanceReportP
                 sort={ySort}
                 toggle={yToggle}
                 className="text-center font-bold text-red-700 bg-red-50/50 dark:bg-red-950/20"
-                align="center"
               />
               <SortHeader
                 label="Leaves"
@@ -1858,7 +1865,6 @@ function YearlyAttendanceReport({ year, onSelectMonth }: YearlyAttendanceReportP
                 sort={ySort}
                 toggle={yToggle}
                 className="text-center font-bold text-amber-700"
-                align="center"
               />
               <SortHeader
                 label="%"
@@ -1866,7 +1872,6 @@ function YearlyAttendanceReport({ year, onSelectMonth }: YearlyAttendanceReportP
                 sort={ySort}
                 toggle={yToggle}
                 className="text-center font-bold"
-                align="center"
               />
             </TableRow>
           </TableHeader>

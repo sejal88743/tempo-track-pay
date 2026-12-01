@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { createRouteMeta } from "@/lib/route-meta";
 import { useState, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,7 +32,15 @@ import { Plus, Check, X } from "lucide-react";
 import { toast } from "sonner";
 import { getLeaves, upsertLeave, getEmployees, newId, useCloudSync, type Leave } from "@/lib/store";
 
-export const Route = createFileRoute("/_admin/leaves")({ component: LeavesPage });
+export const Route = createFileRoute("/_admin/leaves")({
+  head: () => ({
+    meta: createRouteMeta(
+      "Leave Management | Tempo Track Pay",
+      "Review employee leave requests and manage approvals and leave dates.",
+    ),
+  }),
+  component: LeavesPage,
+});
 
 type LeaveWithName = Leave & { emp_name: string };
 

@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { createRouteMeta } from "@/lib/route-meta";
 import { useState, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,7 +21,15 @@ import {
 import { generateSalaries } from "@/lib/salary-calc";
 import { useSortable, SortHeader } from "@/lib/use-sort";
 
-export const Route = createFileRoute("/_admin/salary")({ component: SalaryPage });
+export const Route = createFileRoute("/_admin/salary")({
+  head: () => ({
+    meta: createRouteMeta(
+      "Salary Management | Tempo Track Pay",
+      "Generate and manage monthly employee salaries, attendance totals, advances, and adjustments.",
+    ),
+  }),
+  component: SalaryPage,
+});
 
 type RowWithName = SalaryRecord & { emp_name: string };
 

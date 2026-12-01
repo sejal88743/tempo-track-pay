@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { createRouteMeta } from "@/lib/route-meta";
 import { useState, useEffect, useMemo } from "react";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
@@ -43,7 +44,15 @@ import {
 } from "@/lib/store";
 import { applySundayRule, isSunday, isMonday } from "@/lib/auto-attendance";
 
-export const Route = createFileRoute("/_admin/attendance")({ component: AttendancePage });
+export const Route = createFileRoute("/_admin/attendance")({
+  head: () => ({
+    meta: createRouteMeta(
+      "Attendance Management | Tempo Track Pay",
+      "Review and update daily worker attendance, including present, absent, and leave records.",
+    ),
+  }),
+  component: AttendancePage,
+});
 
 function todayISO() {
   const istMs = Date.now() + 5.5 * 60 * 60 * 1000;

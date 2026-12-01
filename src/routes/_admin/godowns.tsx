@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { createRouteMeta } from "@/lib/route-meta";
 import { useState } from "react";
 import { Card } from "@/components/ui/card";
 import { MapPin } from "lucide-react";
@@ -6,7 +7,15 @@ import { getSettings } from "@/lib/store";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 
-export const Route = createFileRoute("/_admin/godowns")({ component: GodownsPage });
+export const Route = createFileRoute("/_admin/godowns")({
+  head: () => ({
+    meta: createRouteMeta(
+      "Office Location | Tempo Track Pay",
+      "Manage the office or godown location and the worker attendance GPS boundary.",
+    ),
+  }),
+  component: GodownsPage,
+});
 
 function GodownsPage() {
   const settings = getSettings();

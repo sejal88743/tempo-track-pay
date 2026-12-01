@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { createRouteMeta } from "@/lib/route-meta";
 import { useState, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,7 +40,15 @@ import {
   type Advance,
 } from "@/lib/store";
 
-export const Route = createFileRoute("/_admin/advances")({ component: AdvancesPage });
+export const Route = createFileRoute("/_admin/advances")({
+  head: () => ({
+    meta: createRouteMeta(
+      "Staff Advances | Tempo Track Pay",
+      "Review, approve, and track employee salary advances and deductions.",
+    ),
+  }),
+  component: AdvancesPage,
+});
 
 type AdvWithName = Advance & { emp_name: string };
 

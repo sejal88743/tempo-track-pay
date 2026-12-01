@@ -1,4 +1,5 @@
 import { createFileRoute, Outlet, Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { createRouteMeta } from "@/lib/route-meta";
 import { useState, useEffect } from "react";
 import { isAdminLoggedIn } from "@/lib/store";
 import {
@@ -17,6 +18,12 @@ import {
 } from "lucide-react";
 
 export const Route = createFileRoute("/_admin")({
+  head: () => ({
+    meta: createRouteMeta(
+      "Admin Management | Tempo Track Pay",
+      "Manage staff, attendance, salaries, leave, advances, and transport operations.",
+    ),
+  }),
   // No SSR auth check — avoids hydration mismatch; client useEffect handles redirect
   component: AdminLayout,
 });
