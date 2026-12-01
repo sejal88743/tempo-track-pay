@@ -128,6 +128,7 @@ export type AppSettings = {
   attendance_schedule?: AttendanceSchedule;
   sheets_sync_enabled?: boolean;
   evening_enabled?: boolean;
+  selected_month?: string;
 };
 
 // ---------- cache + subscribers ----------

@@ -20,6 +20,7 @@ import {
   Eye,
   EyeOff,
   Info,
+  Calendar,
 } from "lucide-react";
 import { getSettings, updateSettings, type AttendanceSchedule } from "@/lib/store";
 import { getCurrentPosition } from "@/lib/location";
@@ -58,6 +59,9 @@ function SettingsPage() {
   const [schedule, setSchedule] = useState<AttendanceSchedule>(
     getSettings().attendance_schedule ?? DEFAULT_SCHEDULE,
   );
+  const [selectedMonth, setSelectedMonth] = useState(
+    getSettings().selected_month ?? new Date().toISOString().slice(0, 7),
+  );
 
   const reload = () => {
     const s = getSettings();
@@ -65,11 +69,18 @@ function SettingsPage() {
     setRadius(s.office_location?.radius_meters ?? 200);
     setSheetUrl(s.sheets_url ?? "");
     setSchedule(s.attendance_schedule ?? DEFAULT_SCHEDULE);
+    setSelectedMonth(s.selected_month ?? new Date().toISOString().slice(0, 7));
   };
 
   useEffect(() => {
     reload();
   }, []);
+
+  const saveSelectedMonth = async () => {
+    await updateSettings({ selected_month: selectedMonth });
+    toast.success("✅ Worker Attendance Month successfully save ho gaya!");
+    reload();
+  };
 
   const savePassword = async () => {
     const clean = newPassword.trim();
@@ -351,6 +362,32 @@ function SettingsPage() {
         <Button onClick={saveSchedule} size="sm" className="w-full">
           <Clock className="size-3.5 mr-1" /> Schedule Save Karo
         </Button>
+      </Card>
+
+      {/* Worker Attendance Report Month */}
+      <Card className="p-4 space-y-3">
+        <div className="flex items-center gap-2">
+          <Calendar className="size-4 text-primary" />
+          <h2 className="font-semibold text-sm">Worker Attendance Report Month</h2>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Yahan jo month select karenge, vahi month ka sabhi dates ka attendance worker ko 'Apni
+          Attendance / Record Check Kare' me show hoga.
+        </p>
+        <div className="flex gap-2 items-end max-w-sm">
+          <div className="flex-1">
+            <Label className="text-xs">Select Month</Label>
+            <Input
+              type="month"
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              className="h-9 text-sm mt-1"
+            />
+          </div>
+          <Button onClick={saveSelectedMonth} size="sm" className="h-9">
+            Save Month
+          </Button>
+        </div>
       </Card>
 
       {/* Location */}

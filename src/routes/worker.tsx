@@ -405,8 +405,18 @@ function WorkerPage() {
       accuracy_meters: acc,
     });
 
+    const getTargetMonthPrefix = () => {
+      const s = getSettings();
+      if (s.selected_month && /^\d{4}-\d{2}$/.test(s.selected_month)) {
+        return s.selected_month;
+      }
+      return todayString().slice(0, 7);
+    };
+
     // Calculate this month's present count (deduplicated by date)
-    const monthPrefix = today.slice(0, 7); // "YYYY-MM"
+    const monthPrefix = getTargetMonthPrefix();
+    const [y, m] = monthPrefix.split("-").map(Number);
+    const daysInMonth = new Date(y, m, 0).getDate();
     const allAtt = getAttendance();
     const presentDates = new Set(
       allAtt
@@ -418,9 +428,7 @@ function WorkerPage() {
         )
         .map((r) => normalizeDate(r.date)),
     );
-    const todayDate = new Date(today + "T00:00:00");
-    const daysElapsed = todayDate.getDate(); // 1-based day of month
-    setMonthCount({ present: presentDates.size, total: daysElapsed });
+    setMonthCount({ present: presentDates.size, total: daysInMonth });
 
     setStep("done");
     toast.success(`✅ ${emp.full_name} ki attendance mark ho gayi!`);
@@ -429,8 +437,9 @@ function WorkerPage() {
   // Keep monthCount reactive to realtime / Supabase sync on worker screen
   useEffect(() => {
     if (identified && step === "done") {
-      const today = todayString();
-      const monthPrefix = today.slice(0, 7);
+      const monthPrefix = getTargetMonthPrefix();
+      const [y, m] = monthPrefix.split("-").map(Number);
+      const daysInMonth = new Date(y, m, 0).getDate();
       const allAtt = getAttendance();
       const presentDates = new Set(
         allAtt
@@ -442,16 +451,13 @@ function WorkerPage() {
           )
           .map((r) => normalizeDate(r.date)),
       );
-      const todayDate = new Date(today + "T00:00:00");
-      const daysElapsed = todayDate.getDate();
-      setMonthCount({ present: presentDates.size, total: daysElapsed });
+      setMonthCount({ present: presentDates.size, total: daysInMonth });
     }
   }, [syncVersion, identified, step]);
 
   // ── MONTH DETAIL (date-wise 1/0 + salary) ────────────────────────────────
   const buildMonthDetail = (emp: Employee) => {
-    const today = todayString();
-    const monthPrefix = today.slice(0, 7);
+    const monthPrefix = getTargetMonthPrefix();
     const [y, m] = monthPrefix.split("-").map(Number);
     const daysInMonth = new Date(y, m, 0).getDate();
     const perDayBase = emp.monthly_salary > 0 ? emp.monthly_salary / daysInMonth : 0;
@@ -868,8 +874,11 @@ function WorkerPage() {
                     <span className="text-white/40 text-lg mb-0.5">/ {monthCount.total} din</span>
                   </div>
                   <p className="text-white/50 text-xs font-medium">
-                    {new Date().toLocaleDateString("en-IN", { month: "long", year: "numeric" })} —
-                    👆 detail dekhne ke liye dabayein
+                    {new Date(`${getTargetMonthPrefix()}-01T00:00:00`).toLocaleDateString("en-IN", {
+                      month: "long",
+                      year: "numeric",
+                    })}{" "}
+                    — 👆 detail dekhne ke liye dabayein
                   </p>
                 </button>
               )}
@@ -992,8 +1001,11 @@ function WorkerPage() {
                 <div className="p-4 border-b border-white/10">
                   <h3 className="text-white font-bold">{identified.full_name}</h3>
                   <p className="text-white/50 text-xs">
-                    {new Date().toLocaleDateString("en-IN", { month: "long", year: "numeric" })} —
-                    date wise attendance (1 = present, 0 = chhutti)
+                    {new Date(`${getTargetMonthPrefix()}-01T00:00:00`).toLocaleDateString("en-IN", {
+                      month: "long",
+                      year: "numeric",
+                    })}{" "}
+                    — date wise attendance (1 = present, 0 = chhutti)
                   </p>
                 </div>
 
