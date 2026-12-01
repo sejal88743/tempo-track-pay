@@ -991,10 +991,7 @@ function ensureRealtimeSubscription() {
           if (payload.action === "delete" && payload.id) {
             applyAttendanceDelete(cache.attendance, payload.id);
           } else if (payload.action === "upsert" && mutationData) {
-            applyAttendanceUpsert(
-              cache.attendance,
-              mutationData as unknown as AttendanceRecord,
-            );
+            applyAttendanceUpsert(cache.attendance, mutationData as unknown as AttendanceRecord);
           } else {
             void deltaSync();
           }
