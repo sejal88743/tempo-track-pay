@@ -25,7 +25,7 @@ const markSchema = z.object({
   employee_id: z.string().uuid(),
   attendance_date: z.string(),
   shift: z.enum(["morning", "evening"]),
-  status: z.enum(["present", "absent", "late"]),
+  status: z.enum(["present", "absent", "late", "half"]),
   in_time: z.string().optional().nullable(),
   out_time: z.string().optional().nullable(),
   tempo_id: z.string().uuid().optional().nullable(),
