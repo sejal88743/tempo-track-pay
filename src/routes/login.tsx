@@ -1,5 +1,4 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useServerFn } from "@tanstack/react-start";
 import { createRouteMeta } from "@/lib/route-meta";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Button } from "@/components/ui/button";
@@ -39,8 +38,6 @@ type Facing = "user" | "environment";
 
 function LoginPage() {
   const navigate = useNavigate();
-  const runAdminLogin = useServerFn(adminLogin);
-  const runAdminFaceLogin = useServerFn(adminFaceLogin);
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [mode, setMode] = useState<LoginMode>("face");
   const [pw, setPw] = useState("");
@@ -144,12 +141,12 @@ function LoginPage() {
                   setFaceStatus("✅ Admin Face Verified! App khul raha hai...");
 
                   try {
-                    await runAdminFaceLogin({ data: { descriptor: Array.from(desc) } });
+                    await adminFaceLogin({ data: { descriptor: Array.from(desc) } });
                   } catch {
                     // Fallback to local session if offline
                   }
                   setAdminLoggedIn(true);
-                  await refreshCloud();
+                  void refreshCloud().catch(() => undefined);
                   toast.success("Welcome, Admin! (Face Verified)");
                   setTimeout(() => {
                     navigate({ to: "/dashboard" });
@@ -201,9 +198,9 @@ function LoginPage() {
     ).trim();
 
     try {
-      await runAdminLogin({ data: { password: inputClean } });
+      await adminLogin({ data: { password: inputClean } });
       setAdminLoggedIn(true);
-      await refreshCloud();
+      void refreshCloud().catch(() => undefined);
       toast.success("Welcome, Admin!");
       setShowAdminModal(false);
       navigate({ to: "/dashboard" });
@@ -219,7 +216,7 @@ function LoginPage() {
 
       if (allowed.has(inputClean) || allowed.has(inputClean.toUpperCase())) {
         setAdminLoggedIn(true);
-        await refreshCloud();
+        void refreshCloud().catch(() => undefined);
         toast.success("Welcome, Admin!");
         setShowAdminModal(false);
         navigate({ to: "/dashboard" });
