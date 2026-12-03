@@ -20,7 +20,14 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { adminLogin, adminFaceLogin } from "@/lib/auth.functions";
-import { getSettings, isAdminLoggedIn, refreshCloud, setAdminLoggedIn, hydrate } from "@/lib/store";
+import {
+  getSettings,
+  isAdminLoggedIn,
+  refreshCloud,
+  setAdminLoggedIn,
+  hydrate,
+  useCloudSync,
+} from "@/lib/store";
 import { loadModels, captureDescriptor, distance } from "@/lib/face-recognition";
 
 export const Route = createFileRoute("/login")({
@@ -37,9 +44,10 @@ type LoginMode = "face" | "password";
 type Facing = "user" | "environment";
 
 function LoginPage() {
+  useCloudSync();
   const navigate = useNavigate();
   const [showAdminModal, setShowAdminModal] = useState(false);
-  const [mode, setMode] = useState<LoginMode>("face");
+  const [mode, setMode] = useState<LoginMode>("password");
   const [pw, setPw] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -65,16 +73,13 @@ function LoginPage() {
     }
   }, [navigate]);
 
-  // Set default mode based on face registration
-  useEffect(() => {
-    if (showAdminModal) {
-      if (hasAdminFace) {
-        setMode("face");
-      } else {
-        setMode("password");
-      }
-    }
-  }, [showAdminModal, hasAdminFace]);
+  const openAdminModal = () => {
+    const s = getSettings();
+    const faceReady = Array.isArray(s.admin_face_descriptor) && s.admin_face_descriptor.length > 0;
+    setVerifiedSuccess(false);
+    setMode(faceReady ? "face" : "password");
+    setShowAdminModal(true);
+  };
 
   const stopCamera = useCallback(() => {
     scanLoopActive.current = false;
@@ -245,7 +250,7 @@ function LoginPage() {
           variant="ghost"
           size="sm"
           className="text-white/70 hover:text-white hover:bg-white/10 text-xs font-medium px-3 py-1.5 rounded-full border border-white/10 flex items-center gap-1.5 transition-colors"
-          onClick={() => setShowAdminModal(true)}
+          onClick={openAdminModal}
         >
           <ShieldCheck className="size-3.5 text-primary" />
           Admin

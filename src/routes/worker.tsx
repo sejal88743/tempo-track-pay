@@ -26,6 +26,7 @@ import {
   getAttendanceForDate,
   getAttendance,
   upsertEmployee,
+  fetchAttendanceForMonth,
   todayString,
   newId,
   normalizeDate,
@@ -36,7 +37,13 @@ import {
 } from "@/lib/store";
 import { captureStableDescriptor, loadModels, identifyLive } from "@/lib/face-recognition";
 
-import { getCurrentPosition, isWithinFence, warmupLocation } from "@/lib/location";
+import {
+  getCurrentPosition,
+  getLastKnownPosition,
+  hasOfficeLocation,
+  isWithinFence,
+  warmupLocation,
+} from "@/lib/location";
 
 type Step = "scan" | "locating" | "face-camera" | "face-enrollcamera" | "confirm" | "done";
 
@@ -57,11 +64,11 @@ function WorkerPage() {
   const [identified, setIdentified] = useState<Employee | null>(null);
   const [loading, setLoading] = useState(false);
   const [enrollCandidate, setEnrollCandidate] = useState<Employee | null>(null);
-  // GPS status — always mandatory, no toast ever shown
-  const [gpsStatus, setGpsStatus] = useState<"checking" | "ok" | "denied" | "outside">("checking");
+  // GPS status — never hides scan/lookup buttons; only gates adding new attendance when location is configured
+  const [gpsStatus, setGpsStatus] = useState<"checking" | "ok" | "denied" | "outside">("ok");
   const [outsideLabel, setOutsideLabel] = useState("");
-  const [locBlocked, setLocBlocked] = useState(false);
-  const [locError, setLocError] = useState("");
+  const [gpsBlockModal, setGpsBlockModal] = useState<"denied" | "outside" | null>(null);
+  const [attendanceAdded, setAttendanceAdded] = useState(true);
   // No-match popup state
   const [showNoMatchPopup, setShowNoMatchPopup] = useState(false);
   const [noMatchMode, setNoMatchMode] = useState<"choose" | "enroll-select" | null>(null);
@@ -87,6 +94,11 @@ function WorkerPage() {
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const settings = getSettings();
+  const officeLocation = settings.office_location;
+  const locationEnabled = hasOfficeLocation(officeLocation);
+  const locLat = officeLocation?.lat ?? null;
+  const locLng = officeLocation?.lng ?? null;
+  const locRadius = officeLocation?.radius_meters ?? null;
 
   const getTargetMonthPrefix = () => {
     const s = getSettings();
@@ -96,56 +108,56 @@ function WorkerPage() {
     return todayString().slice(0, 7);
   };
 
-  // Silent GPS check — runs on mount and on retry.
+  // Non-blocking GPS check — only checks when office location coordinates are configured.
   const checkGps = useCallback(async (): Promise<"ok" | "denied" | "outside"> => {
+    const s = getSettings();
+    if (!hasOfficeLocation(s.office_location)) {
+      setOutsideLabel("");
+      setGpsStatus("ok");
+      return "ok";
+    }
     setGpsStatus("checking");
     try {
       const pos = await getCurrentPosition();
-      const s = getSettings();
-      if (s.office_location) {
-        const ok = isWithinFence(pos, s.office_location, s.office_location.radius_meters);
-        if (!ok) {
-          setOutsideLabel(s.office_location.label);
-          setGpsStatus("outside");
-          return "outside";
-        }
+      const ok = isWithinFence(pos, s.office_location, s.office_location.radius_meters);
+      if (!ok) {
+        setOutsideLabel(s.office_location.label);
+        setGpsStatus("outside");
+        return "outside";
       }
+      setOutsideLabel("");
       setGpsStatus("ok");
       return "ok";
     } catch {
-      // No toast — silently show GPS screen
       setGpsStatus("denied");
       return "denied";
     }
   }, []);
 
-  useEffect(
-    () => {
-      setMounted(true);
-      loadModels().catch(() => {});
-      warmupLocation();
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [], // intentionally run once on mount
-  );
+  useEffect(() => {
+    setMounted(true);
+    loadModels().catch(() => {});
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
-    void waitForInitialHydration()
-      .catch(() => false)
-      .then(() => {
-        if (cancelled) return;
-        if (getSettings().office_location) {
-          void checkGps();
-        } else {
-          setOutsideLabel("");
-          setGpsStatus("ok");
-        }
-      });
+    void Promise.race([
+      waitForInitialHydration().catch(() => false),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2000)),
+    ]).then(() => {
+      if (cancelled) return;
+      if (hasOfficeLocation(getSettings().office_location)) {
+        warmupLocation();
+        void checkGps();
+      } else {
+        setOutsideLabel("");
+        setGpsStatus("ok");
+      }
+    });
     return () => {
       cancelled = true;
     };
-  }, [checkGps, settings.office_location]);
+  }, [checkGps, locLat, locLng, locRadius]);
 
   // Attach stream to video element when a camera step opens (or a fresh stream arrives)
   useEffect(() => {
@@ -237,38 +249,47 @@ function WorkerPage() {
     setLoading(true);
     setShowNoMatchPopup(false);
     setNoMatchMode(null);
+    setGpsBlockModal(null);
     setIdentified(null);
     setMatchInfo(null);
 
-    // Start the camera while cloud settings finish loading, then enforce GPS
-    // only when an office location has actually been configured.
-    const cameraPromise = openCamera();
-    await waitForInitialHydration().catch(() => false);
-    const s = getSettings();
-    const [stream, gpsResult] = await Promise.all([
-      cameraPromise,
-      s.office_location ? checkGps() : Promise.resolve("ok" as const),
-    ]);
+    try {
+      // Never block indefinitely on cloud hydration
+      await Promise.race([
+        waitForInitialHydration().catch(() => false),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1500)),
+      ]);
 
-    if (!stream) {
+      const s = getSettings();
+      const hasLocation = hasOfficeLocation(s.office_location);
+
+      // Only check GPS when office location coordinates are configured.
+      // When no GPS location is added, face scan opens directly and shows
+      // the worker's selected month attendance (without adding new attendance).
+      const [stream, gpsResult] = await Promise.all([
+        openCamera(),
+        hasLocation ? checkGps() : Promise.resolve("ok" as const),
+      ]);
+
+      if (!stream) {
+        return;
+      }
+
+      if (hasLocation && gpsResult !== "ok") {
+        // GPS failed/outside when location is enforced — discard stream and show non-trapping GPS prompt
+        stream.getTracks().forEach((t) => t.stop());
+        setGpsBlockModal(gpsResult);
+        return;
+      }
+
+      if (!hasLocation) setGpsStatus("ok");
+
+      streamRef.current = stream;
+      setCamKey((k) => k + 1);
+      setStep("face-camera");
+    } finally {
       setLoading(false);
-      return;
     }
-    if (gpsResult !== "ok") {
-      // GPS failed — discard the stream and let checkGps-updated state
-      // render the denied/outside screen automatically.
-      stream.getTracks().forEach((t) => t.stop());
-      setLoading(false);
-      return;
-    }
-
-    // No fence configured → mark location as ok without a GPS round-trip
-    if (!s.office_location) setGpsStatus("ok");
-
-    streamRef.current = stream;
-    setCamKey((k) => k + 1);
-    setLoading(false);
-    setStep("face-camera");
   };
 
   const failScan = (reason: string) => {
@@ -391,9 +412,46 @@ function WorkerPage() {
     }
   };
 
-  // ── MARK ATTENDANCE (auto, face match ke turant baad) ────────────────────
+  const computeMonthCount = (empId: string, monthPrefix: string) => {
+    const [y, m] = monthPrefix.split("-").map(Number);
+    const daysInMonth = new Date(y, m, 0).getDate();
+    const allAtt = getAttendance();
+    const presentDates = new Set(
+      allAtt
+        .filter(
+          (r) =>
+            r.employee_id === empId &&
+            normalizeDate(r.date).startsWith(monthPrefix) &&
+            (r.status === "present" || r.status === "late"),
+        )
+        .map((r) => normalizeDate(r.date)),
+    );
+    setMonthCount({ present: presentDates.size, total: daysInMonth });
+  };
+
+  // ── MARK ATTENDANCE (or View-Only when GPS location is not configured) ───
 
   const markAttendance = async (emp: Employee) => {
+    const monthPrefix = getTargetMonthPrefix();
+    const s = getSettings();
+    const hasLocation = hasOfficeLocation(s.office_location);
+
+    // If GPS coordinates / office location are NOT configured in Settings:
+    // Face scan still succeeds and shows the worker's selected month attendance,
+    // ONLY new attendance is NOT added.
+    if (!hasLocation) {
+      await Promise.race([
+        fetchAttendanceForMonth(monthPrefix).catch(() => false),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2000)),
+      ]);
+      computeMonthCount(emp.id, monthPrefix);
+      setAttendanceAdded(false);
+      setStep("done");
+      setShowMonthDetail(true);
+      toast.info(`ℹ️ ${emp.full_name} — GPS location set nahi hai, nayi attendance add nahi hui.`);
+      return;
+    }
+
     const today = todayString();
     const now = new Date().toISOString();
     const existing = getAttendanceForDate(today).find((r) => r.employee_id === emp.id);
@@ -403,16 +461,30 @@ function WorkerPage() {
       setStep("scan");
       return;
     }
-    // Capture fresh GPS at mark time
+
+    // Reuse recent GPS fix immediately (or try a fast 1.5s lookup) so marking never stalls
     let lat: number | undefined, lng: number | undefined, acc: number | undefined;
-    try {
-      const p = await getCurrentPosition();
-      lat = p.lat;
-      lng = p.lng;
-      acc = p.accuracy;
-    } catch {
-      /* fall through — attendance still saves */
+    const cachedPos = getLastKnownPosition();
+    if (cachedPos) {
+      lat = cachedPos.lat;
+      lng = cachedPos.lng;
+      acc = cachedPos.accuracy;
+    } else {
+      try {
+        const p = await Promise.race([
+          getCurrentPosition(),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error("GPS timeout")), 1500),
+          ),
+        ]);
+        lat = p.lat;
+        lng = p.lng;
+        acc = p.accuracy;
+      } catch {
+        /* fall through — attendance still saves since GPS gate already passed */
+      }
     }
+
     await upsertAttendance({
       id: existing?.id ?? newId(),
       employee_id: emp.id,
@@ -429,23 +501,13 @@ function WorkerPage() {
       accuracy_meters: acc,
     });
 
-    // Calculate this month's present count (deduplicated by date)
-    const monthPrefix = getTargetMonthPrefix();
-    const [y, m] = monthPrefix.split("-").map(Number);
-    const daysInMonth = new Date(y, m, 0).getDate();
-    const allAtt = getAttendance();
-    const presentDates = new Set(
-      allAtt
-        .filter(
-          (r) =>
-            r.employee_id === emp.id &&
-            normalizeDate(r.date).startsWith(monthPrefix) &&
-            (r.status === "present" || r.status === "late"),
-        )
-        .map((r) => normalizeDate(r.date)),
-    );
-    setMonthCount({ present: presentDates.size, total: daysInMonth });
+    await Promise.race([
+      fetchAttendanceForMonth(monthPrefix).catch(() => false),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1500)),
+    ]);
 
+    computeMonthCount(emp.id, monthPrefix);
+    setAttendanceAdded(true);
     setStep("done");
     toast.success(`✅ ${emp.full_name} ki attendance mark ho gayi!`);
   };
@@ -513,17 +575,20 @@ function WorkerPage() {
     setStep("scan");
     setIdentified(null);
     setEnrollCandidate(null);
-    setGpsStatus("checking");
+    setGpsBlockModal(null);
+    setAttendanceAdded(true);
+    setShowMonthDetail(false);
     setOutsideLabel("");
-    checkGps();
+    if (hasOfficeLocation(getSettings().office_location)) {
+      void checkGps();
+    } else {
+      setGpsStatus("ok");
+    }
     setLoading(false);
     setShowNoMatchPopup(false);
     setNoMatchMode(null);
     setMatchInfo(null);
   };
-
-  const locationEnabled = !!settings.office_location;
-  const activeEmployees = getEmployees().filter((e) => e.active);
 
   // ── MAIN RENDER ───────────────────────────────────────────────────────────
 
@@ -557,70 +622,96 @@ function WorkerPage() {
       </header>
 
       <div className="flex-1 flex flex-col items-center justify-center p-4">
-        {/* ── LOCATION BLOCKED ─────────────────────────────────────────────── */}
-        {(gpsStatus === "denied" || gpsStatus === "outside") && (
-          <div className="w-full max-w-sm space-y-4 text-center">
-            <div className="size-16 rounded-full bg-red-500/20 flex items-center justify-center mx-auto">
-              <MapPin className="size-8 text-red-400" />
-            </div>
-            <div>
-              <h3 className="text-white font-bold text-lg">Location Galat Hai</h3>
-              <p className="text-white/60 text-sm mt-1 whitespace-pre-line">
-                {gpsStatus === "outside"
-                  ? `Aap ${outsideLabel} ke bahar hain. Wahan se attendance mark karein.`
-                  : "GPS access nahi mila. Browser settings mein location allow karein."}
-              </p>
-            </div>
-            <Button
-              variant="outline"
-              onClick={reset}
-              className="border-white/20 text-white/70 hover:bg-white/10 bg-transparent"
-            >
-              Dobara Try Karein
-            </Button>
-          </div>
-        )}
-
-        {/* ── SCAN — main screen ─────────────────────────────────────────────── */}
-        {gpsStatus !== "denied" && gpsStatus !== "outside" && step === "scan" && (
+        {/* ── SCAN — main screen (ALWAYS accessible, never blocked by GPS) ── */}
+        {step === "scan" && (
           <div className="w-full max-w-sm space-y-6">
             <div className="text-center">
               <h2 className="text-2xl font-bold text-white">Attendance Mark Karein</h2>
               <p className="text-white/50 text-sm mt-1">Face scan se identify ho</p>
+
               {mounted && locationEnabled && (
-                <div className="flex items-center gap-1 justify-center mt-2">
-                  <MapPin className="size-3 text-green-400" />
-                  <span className="text-xs text-green-400/70">
-                    Location check active — {settings.office_location?.label}
-                  </span>
+                <div className="mt-2 flex flex-col items-center gap-1.5">
+                  {gpsStatus === "ok" && (
+                    <div className="flex items-center gap-1 justify-center">
+                      <MapPin className="size-3 text-green-400" />
+                      <span className="text-xs text-green-400/80">
+                        Location check active — {settings.office_location?.label}
+                      </span>
+                    </div>
+                  )}
+                  {gpsStatus === "checking" && (
+                    <div className="flex items-center gap-1.5 justify-center text-xs text-yellow-300/80">
+                      <Loader2 className="size-3 animate-spin" />
+                      <span>GPS location check ho raha hai…</span>
+                    </div>
+                  )}
+                  {(gpsStatus === "denied" || gpsStatus === "outside") && (
+                    <div className="bg-red-500/15 border border-red-400/30 rounded-xl px-3 py-2 text-xs text-red-200 space-y-1.5 w-full">
+                      <div className="flex items-center justify-center gap-1.5 font-medium">
+                        <MapPin className="size-3.5 text-red-400 shrink-0" />
+                        <span>
+                          {gpsStatus === "outside"
+                            ? `Aap ${outsideLabel} ke bahar hain`
+                            : "GPS access allow karein (new attendance ke liye)"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void checkGps()}
+                        className="text-[11px] underline text-white/80 hover:text-white"
+                      >
+                        Refresh GPS
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {mounted && !locationEnabled && (
+                <div className="mt-2 bg-amber-500/15 border border-amber-400/30 rounded-xl px-3 py-2 text-xs text-amber-200">
+                  GPS location set nahi hai — Face Scan se sirf aapke selected month ki attendance
+                  dikhegi (nayi attendance add nahi hogi).
                 </div>
               )}
             </div>
 
             {/* Face Scan button */}
             <button
+              type="button"
               onClick={handleFaceScan}
               disabled={loading}
               className="w-full bg-blue-600 hover:bg-blue-500 active:scale-95 disabled:opacity-50
-                         rounded-2xl p-7 flex flex-col items-center gap-3 transition-all shadow-lg"
+                         rounded-2xl p-7 flex flex-col items-center gap-3 transition-all shadow-lg cursor-pointer"
             >
               <div className="size-16 rounded-full bg-white/20 flex items-center justify-center">
-                <ScanFace className="size-9 text-white" />
+                {loading ? (
+                  <Loader2 className="size-9 text-white animate-spin" />
+                ) : (
+                  <ScanFace className="size-9 text-white" />
+                )}
               </div>
               <div>
-                <div className="text-white font-bold text-xl">Face Scan</div>
-                <div className="text-white/70 text-sm mt-0.5">🌅 Daily Attendance</div>
+                <div className="text-white font-bold text-xl">
+                  {loading ? "Camera Start Ho Raha Hai…" : "Face Scan"}
+                </div>
+                <div className="text-white/70 text-sm mt-0.5">
+                  {mounted && !locationEnabled
+                    ? "📅 Selected Month Attendance Dekhein"
+                    : "🌅 Daily Attendance"}
+                </div>
               </div>
             </button>
 
-            {/* Worker Self-Lookup Button */}
+            {/* Worker Self-Lookup Button — always works regardless of GPS */}
             <button
+              type="button"
               onClick={() => {
                 hydrate(true).catch(() => {});
+                fetchAttendanceForMonth(getTargetMonthPrefix()).catch(() => {});
                 setShowWorkerLookup(true);
               }}
               className="w-full bg-white/10 hover:bg-white/15 active:scale-95 border border-white/15
-                         rounded-xl p-3.5 flex items-center justify-center gap-2 text-white/90 text-sm font-medium transition-all"
+                         rounded-xl p-3.5 flex items-center justify-center gap-2 text-white/90 text-sm font-medium transition-all cursor-pointer"
             >
               <Calendar className="size-4 text-emerald-400" />
               <span>Apni Attendance / Record Check Karein</span>
@@ -629,7 +720,7 @@ function WorkerPage() {
         )}
 
         {/* ── LOCATING ───────────────────────────────────────────────────────── */}
-        {gpsStatus !== "denied" && gpsStatus !== "outside" && step === "locating" && (
+        {step === "locating" && (
           <div className="text-center space-y-4">
             <div className="size-16 rounded-full bg-yellow-500/20 flex items-center justify-center mx-auto">
               <MapPin className="size-8 text-yellow-400 animate-pulse" />
@@ -640,7 +731,7 @@ function WorkerPage() {
         )}
 
         {/* ── FACE CAMERA (identify) ────────────────────────────────────────── */}
-        {gpsStatus !== "denied" && gpsStatus !== "outside" && step === "face-camera" && (
+        {step === "face-camera" && (
           <div className="w-full max-w-sm mx-auto space-y-4">
             <div className="text-center">
               <h3 className="text-white font-bold text-lg">Chehra Camera Mein Rakhein</h3>
@@ -717,93 +808,89 @@ function WorkerPage() {
         )}
 
         {/* ── FACE ENROLL CAMERA ────────────────────────────────────────────── */}
-        {gpsStatus !== "denied" &&
-          gpsStatus !== "outside" &&
-          step === "face-enrollcamera" &&
-          enrollCandidate && (
-            <div className="w-full max-w-sm mx-auto space-y-4">
-              <div className="text-center">
-                <p className="text-white/50 text-sm">Face Register Kar Rahe Hain</p>
-                <h3 className="text-white font-bold text-lg mt-0.5">{enrollCandidate.full_name}</h3>
-                <p className="text-white/40 text-xs mt-1">Seedha camera ki taraf dekhein</p>
-              </div>
-              <div
-                className="relative mx-auto w-full rounded-2xl overflow-hidden bg-black border-2 border-green-500/40"
-                style={{ aspectRatio: "3/4", maxHeight: "55vh" }}
-              >
-                <video
-                  ref={videoRef}
-                  autoPlay
-                  playsInline
-                  muted
-                  className="w-full h-full object-cover object-center"
-                  style={{ transform: facing === "user" ? "scaleX(-1)" : undefined }}
-                />
-                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <div
-                    className="border-2 border-green-400/60 border-dashed rounded-full"
-                    style={{ width: "55%", height: "65%" }}
-                  />
-                </div>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="absolute top-2 right-2 h-8 px-2"
-                  disabled={loading}
-                  onClick={flipCamera}
-                >
-                  <SwitchCamera className="size-4 mr-1" />
-                  {facing === "user" ? "Front" : "Back"}
-                </Button>
-                {/* Countdown overlay */}
-                {!loading && countdown !== null && countdown > 0 && (
-                  <div className="absolute bottom-4 inset-x-0 flex justify-center pointer-events-none">
-                    <div className="bg-black/60 rounded-full size-14 flex items-center justify-center border-2 border-green-400/60">
-                      <span className="text-white font-bold text-2xl">{countdown}</span>
-                    </div>
-                  </div>
-                )}
-                {loading && (
-                  <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
-                    <div className="text-center space-y-2">
-                      <Loader2 className="size-8 text-white animate-spin mx-auto" />
-                      <p className="text-white text-sm">Register ho raha hai…</p>
-                      {scanProgress && (
-                        <p className="text-white/60 text-xs">
-                          Sample {scanProgress.done}/{scanProgress.total}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-              <Button
-                onClick={captureEnrollFace}
-                disabled={loading}
-                size="lg"
-                className="w-full bg-green-600 hover:bg-green-500 text-base"
-              >
-                <Camera className="size-5 mr-2" />
-                {loading ? "Processing…" : "Abhi Register Karein"}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-white/40 hover:text-white w-full"
-                onClick={() => {
-                  stopCamera();
-                  setShowNoMatchPopup(true);
-                  setNoMatchMode("enroll-select");
-                }}
-              >
-                ← Wapas
-              </Button>
+        {step === "face-enrollcamera" && enrollCandidate && (
+          <div className="w-full max-w-sm mx-auto space-y-4">
+            <div className="text-center">
+              <p className="text-white/50 text-sm">Face Register Kar Rahe Hain</p>
+              <h3 className="text-white font-bold text-lg mt-0.5">{enrollCandidate.full_name}</h3>
+              <p className="text-white/40 text-xs mt-1">Seedha camera ki taraf dekhein</p>
             </div>
-          )}
+            <div
+              className="relative mx-auto w-full rounded-2xl overflow-hidden bg-black border-2 border-green-500/40"
+              style={{ aspectRatio: "3/4", maxHeight: "55vh" }}
+            >
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted
+                className="w-full h-full object-cover object-center"
+                style={{ transform: facing === "user" ? "scaleX(-1)" : undefined }}
+              />
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                <div
+                  className="border-2 border-green-400/60 border-dashed rounded-full"
+                  style={{ width: "55%", height: "65%" }}
+                />
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="absolute top-2 right-2 h-8 px-2"
+                disabled={loading}
+                onClick={flipCamera}
+              >
+                <SwitchCamera className="size-4 mr-1" />
+                {facing === "user" ? "Front" : "Back"}
+              </Button>
+              {/* Countdown overlay */}
+              {!loading && countdown !== null && countdown > 0 && (
+                <div className="absolute bottom-4 inset-x-0 flex justify-center pointer-events-none">
+                  <div className="bg-black/60 rounded-full size-14 flex items-center justify-center border-2 border-green-400/60">
+                    <span className="text-white font-bold text-2xl">{countdown}</span>
+                  </div>
+                </div>
+              )}
+              {loading && (
+                <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
+                  <div className="text-center space-y-2">
+                    <Loader2 className="size-8 text-white animate-spin mx-auto" />
+                    <p className="text-white text-sm">Register ho raha hai…</p>
+                    {scanProgress && (
+                      <p className="text-white/60 text-xs">
+                        Sample {scanProgress.done}/{scanProgress.total}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+            <Button
+              onClick={captureEnrollFace}
+              disabled={loading}
+              size="lg"
+              className="w-full bg-green-600 hover:bg-green-500 text-base"
+            >
+              <Camera className="size-5 mr-2" />
+              {loading ? "Processing…" : "Abhi Register Karein"}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-white/40 hover:text-white w-full"
+              onClick={() => {
+                stopCamera();
+                setShowNoMatchPopup(true);
+                setNoMatchMode("enroll-select");
+              }}
+            >
+              ← Wapas
+            </Button>
+          </div>
+        )}
 
-        {/* ── DONE ───────────────────────────────────────────────────────────── */}
         {/* ── CONFIRM — naam ke saath confirmation ────────────────────────── */}
-        {gpsStatus !== "denied" && gpsStatus !== "outside" && step === "confirm" && identified && (
+        {step === "confirm" && identified && (
           <div className="w-full max-w-sm">
             <Card className="p-7 bg-white/10 border-white/20 text-center space-y-5">
               <div className="size-16 rounded-full bg-blue-500/20 flex items-center justify-center mx-auto">
@@ -858,21 +945,38 @@ function WorkerPage() {
           </div>
         )}
 
-        {gpsStatus !== "denied" && gpsStatus !== "outside" && step === "done" && identified && (
+        {step === "done" && identified && (
           <div className="w-full max-w-sm">
             <Card className="p-8 bg-white/10 border-white/20 text-center space-y-5">
-              <div className="size-20 rounded-full bg-green-500/20 flex items-center justify-center mx-auto">
-                <CheckCircle2 className="size-10 text-green-400" />
+              <div
+                className={`size-20 rounded-full flex items-center justify-center mx-auto ${
+                  attendanceAdded ? "bg-green-500/20" : "bg-amber-500/20"
+                }`}
+              >
+                {attendanceAdded ? (
+                  <CheckCircle2 className="size-10 text-green-400" />
+                ) : (
+                  <ScanFace className="size-10 text-amber-300" />
+                )}
               </div>
               <div>
-                <h3 className="text-2xl font-bold text-white">Attendance Mark! ✅</h3>
+                <h3 className="text-2xl font-bold text-white">
+                  {attendanceAdded ? "Attendance Mark! ✅" : "Face Verified (View Only)"}
+                </h3>
                 <p className="text-white mt-2 text-3xl font-extrabold tracking-tight">
                   {identified.full_name}
                 </p>
-                <p className="text-white/40 text-sm mt-1">
-                  🌅 Daily Attendance &nbsp;•&nbsp;
-                  {new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
-                </p>
+                {attendanceAdded ? (
+                  <p className="text-white/40 text-sm mt-1">
+                    🌅 Daily Attendance &nbsp;•&nbsp;
+                    {new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+                  </p>
+                ) : (
+                  <p className="text-amber-200/90 text-xs mt-2 bg-amber-500/15 border border-amber-400/30 rounded-lg px-3 py-2">
+                    GPS location add nahi hai — nayi attendance add nahi hui. Neeche aapke selected
+                    month ki attendance hai.
+                  </p>
+                )}
               </div>
 
               {/* Monthly attendance count — click for date-wise detail */}
@@ -906,6 +1010,57 @@ function WorkerPage() {
           </div>
         )}
       </div>
+
+      {/* ── GPS BLOCK MODAL (only when office_location IS configured & fails) ─ */}
+      {gpsBlockModal && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
+          <div className="bg-slate-800 rounded-2xl w-full max-w-sm p-6 space-y-4 text-center border border-red-500/30 shadow-2xl">
+            <div className="size-14 rounded-full bg-red-500/20 flex items-center justify-center mx-auto">
+              <MapPin className="size-7 text-red-400" />
+            </div>
+            <div>
+              <h3 className="text-white font-bold text-lg">
+                {gpsBlockModal === "outside" ? "Location Galat Hai" : "GPS Access Chahiye"}
+              </h3>
+              <p className="text-white/60 text-sm mt-1">
+                {gpsBlockModal === "outside"
+                  ? `Aap ${outsideLabel} ke bahar hain. Nayi attendance mark karne ke liye office par aayein.`
+                  : "GPS access nahi mila. Nayi attendance mark karne ke liye browser settings mein location allow karein."}
+              </p>
+            </div>
+            <div className="space-y-2 pt-1">
+              <Button
+                className="w-full bg-blue-600 hover:bg-blue-500"
+                onClick={() => {
+                  setGpsBlockModal(null);
+                  void handleFaceScan();
+                }}
+              >
+                Dobara Try Karein
+              </Button>
+              <Button
+                variant="secondary"
+                className="w-full"
+                onClick={() => {
+                  setGpsBlockModal(null);
+                  hydrate(true).catch(() => {});
+                  fetchAttendanceForMonth(getTargetMonthPrefix()).catch(() => {});
+                  setShowWorkerLookup(true);
+                }}
+              >
+                Sirf Attendance Record Check Karein
+              </Button>
+              <Button
+                variant="ghost"
+                className="w-full text-white/60 hover:text-white"
+                onClick={() => setGpsBlockModal(null)}
+              >
+                Band Karein
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── WORKER LOOKUP POPUP (Check attendance anytime) ───────────────────── */}
       {showWorkerLookup && (
@@ -1120,6 +1275,7 @@ function WorkerPage() {
                   <p className="text-white/50 text-sm">{noMatchReason || "Dobara scan karein."}</p>
                 </div>
                 <button
+                  type="button"
                   onClick={() => {
                     setShowNoMatchPopup(false);
                     setNoMatchMode(null);
@@ -1138,6 +1294,17 @@ function WorkerPage() {
                   </div>
                   <ChevronRight className="size-4 text-white/30 ml-auto" />
                 </button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="w-full text-white/60 hover:text-white"
+                  onClick={() => {
+                    setShowNoMatchPopup(false);
+                    setNoMatchMode(null);
+                  }}
+                >
+                  Band Karein
+                </Button>
               </div>
             )}
           </div>

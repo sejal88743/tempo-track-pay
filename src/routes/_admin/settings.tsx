@@ -104,11 +104,12 @@ function SettingsPage() {
     setLocLoading(true);
     try {
       const pos = await getCurrentPosition();
+      const safeRadius = Math.max(10, Number(radius) || 200);
       await updateSettings({
         office_location: {
           lat: pos.lat,
           lng: pos.lng,
-          radius_meters: radius,
+          radius_meters: safeRadius,
           label: `Office (${pos.lat.toFixed(4)}, ${pos.lng.toFixed(4)})`,
         },
       });
@@ -407,7 +408,8 @@ function SettingsPage() {
           </div>
         ) : (
           <div className="bg-yellow-50 border border-yellow-200 rounded-md p-2.5 text-xs text-yellow-700">
-            Location set nahi hai — workers bina location check ke attendance mark kar sakte hain.
+            Location set nahi hai — workers face scan se apne selected month ki attendance dekh
+            sakte hain, lekin nayi attendance add nahi hogi.
           </div>
         )}
         <div className="flex gap-2 items-end flex-wrap">
