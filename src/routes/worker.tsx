@@ -31,6 +31,7 @@ import {
   normalizeDate,
   useCloudSync,
   hydrate,
+  waitForInitialHydration,
   type Employee,
 } from "@/lib/store";
 import { captureStableDescriptor, loadModels, identifyLive } from "@/lib/face-recognition";
@@ -121,14 +122,30 @@ function WorkerPage() {
   useEffect(
     () => {
       setMounted(true);
-      hydrate(true).catch(() => {});
       loadModels().catch(() => {});
       warmupLocation();
-      checkGps();
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [], // intentionally run once on mount
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    void waitForInitialHydration()
+      .catch(() => false)
+      .then(() => {
+        if (cancelled) return;
+        if (getSettings().office_location) {
+          void checkGps();
+        } else {
+          setOutsideLabel("");
+          setGpsStatus("ok");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [checkGps, settings.office_location]);
 
   // Attach stream to video element when a camera step opens (or a fresh stream arrives)
   useEffect(() => {
@@ -223,14 +240,13 @@ function WorkerPage() {
     setIdentified(null);
     setMatchInfo(null);
 
+    // Start the camera while cloud settings finish loading, then enforce GPS
+    // only when an office location has actually been configured.
+    const cameraPromise = openCamera();
+    await waitForInitialHydration().catch(() => false);
     const s = getSettings();
-
-    // Open camera and check GPS simultaneously for instant-feel UX.
-    // When no geofence is configured, skip the GPS position call entirely.
-    // In both cases the GPS result comes from checkGps()'s return value —
-    // never from stale React state — so the gate is reliable.
     const [stream, gpsResult] = await Promise.all([
-      openCamera(),
+      cameraPromise,
       s.office_location ? checkGps() : Promise.resolve("ok" as const),
     ]);
 
