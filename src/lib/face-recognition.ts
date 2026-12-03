@@ -15,29 +15,34 @@ async function getFaceApi() {
 
 export function loadModels(): Promise<void> {
   if (!loadedPromise) {
-    loadedPromise = getFaceApi().then(async (fa) => {
-      await Promise.all([
-        fa.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
-        fa.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL),
-        fa.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
-      ]);
-      // Warm the WebGL kernels once so the first real scan is instant.
-      try {
-        const c = document.createElement("canvas");
-        c.width = 320;
-        c.height = 320;
-        c.getContext("2d")?.fillRect(0, 0, 320, 320);
-        await fa
-          .detectSingleFace(
-            c,
-            new fa.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }),
-          )
-          .withFaceLandmarks(true)
-          .withFaceDescriptor();
-      } catch {
-        /* warmup is best-effort */
-      }
-    });
+    loadedPromise = getFaceApi()
+      .then(async (fa) => {
+        await Promise.all([
+          fa.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+          fa.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL),
+          fa.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
+        ]);
+        // Warm the WebGL kernels once so the first real scan is instant.
+        try {
+          const c = document.createElement("canvas");
+          c.width = 320;
+          c.height = 320;
+          c.getContext("2d")?.fillRect(0, 0, 320, 320);
+          await fa
+            .detectSingleFace(
+              c,
+              new fa.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }),
+            )
+            .withFaceLandmarks(true)
+            .withFaceDescriptor();
+        } catch {
+          /* warmup is best-effort */
+        }
+      })
+      .catch((err) => {
+        loadedPromise = null;
+        throw err;
+      });
   }
   return loadedPromise;
 }

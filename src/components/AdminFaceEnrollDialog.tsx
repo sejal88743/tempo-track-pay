@@ -33,6 +33,7 @@ export function AdminFaceEnrollDialog({
   const stop = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
     setStreamReady(false);
   }, []);
 
@@ -42,10 +43,28 @@ export function AdminFaceEnrollDialog({
     (async () => {
       try {
         await loadModels();
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } },
-          audio: false,
-        });
+        if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+          throw new Error("Is device/browser mein camera available nahi hai (HTTPS check karein).");
+        }
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: false,
+          });
+        } catch {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: facing },
+              audio: false,
+            });
+          } catch {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: true,
+              audio: false,
+            });
+          }
+        }
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
@@ -57,7 +76,9 @@ export function AdminFaceEnrollDialog({
           setStreamReady(true);
         }
       } catch (e) {
-        toast.error("Camera access nahi mila: " + (e as Error).message);
+        if (!cancelled) {
+          toast.error("Camera access nahi mila: " + (e as Error).message);
+        }
       }
     })();
     return () => {
@@ -94,7 +115,7 @@ export function AdminFaceEnrollDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-sm">
+      <DialogContent className="max-w-sm max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ShieldCheck className="size-5 text-primary" />
@@ -152,10 +173,10 @@ export function AdminFaceEnrollDialog({
           </p>
         </div>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={doCapture} disabled={busy || !streamReady}>
+          <Button type="button" onClick={doCapture} disabled={busy || !streamReady}>
             {busy ? (
               <Loader2 className="size-4 mr-1 animate-spin" />
             ) : (

@@ -22,7 +22,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { getEmployees, getTempos, useCloudSync } from "@/lib/store";
+import { getEmployees, getTempos, newId, useCloudSync } from "@/lib/store";
 
 type Assignment = { id: string; employee_id: string; tempo_id: string; date: string; role: string };
 const STORE_KEY = "tsa_assignments";
@@ -83,7 +83,7 @@ function AssignmentsPage() {
       toast.error("Employee already assigned today");
       return;
     }
-    const id = crypto.randomUUID();
+    const id = newId();
     saveAssignments([...all, { id, employee_id: empId, tempo_id: tempoId, date, role }]);
     setEmpId("");
     setTempoId("");

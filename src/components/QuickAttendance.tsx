@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Fingerprint, ScanFace, Loader2 } from "lucide-react";
@@ -23,6 +23,14 @@ export function QuickAttendance({
   const [busy, setBusy] = useState<"" | "fingerprint" | "face">("");
   const [showCam, setShowCam] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  useEffect(() => {
+    return () => {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    };
+  }, []);
 
   const markFor = async (emp: Employee, method: "fingerprint" | "face") => {
     await upsertAttendance({
@@ -63,7 +71,7 @@ export function QuickAttendance({
         toast.error("Worker map nahi mila");
         return;
       }
-      markFor(emp, "fingerprint");
+      await markFor(emp, "fingerprint");
     } finally {
       setBusy("");
     }
@@ -71,44 +79,56 @@ export function QuickAttendance({
 
   const startFace = async () => {
     setBusy("face");
+    let stream: MediaStream | null = null;
     try {
       await loadModels();
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
+      if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+        throw new Error("Is browser/device mein camera available nahi hai.");
+      }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "user" },
+          audio: false,
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      }
+      streamRef.current = stream;
       setShowCam(true);
-      // wait next paint
-      setTimeout(async () => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play();
-          // wait 1.5s for camera to stabilize
-          await new Promise((r) => setTimeout(r, 1500));
-          const desc = await captureDescriptor(videoRef.current);
-          stream.getTracks().forEach((t) => t.stop());
-          setShowCam(false);
-          if (!desc) {
-            toast.error("Face detect nahi hua");
-            setBusy("");
-            return;
-          }
-          const emps = getEmployees().filter((e) => e.active && e.face_descriptor);
-          const m = matchDescriptor(
-            desc,
-            emps.map((e) => ({ id: e.id, descriptor: e.face_descriptor! })),
-          );
-          if (!m) {
-            toast.error("Koi worker match nahi hua");
-            setBusy("");
-            return;
-          }
-          const emp = emps.find((e) => e.id === m.id)!;
-          markFor(emp, "face");
-          setBusy("");
-        }
-      }, 100);
+      await new Promise((r) => setTimeout(r, 120));
+      if (!videoRef.current) {
+        throw new Error("Camera preview ready nahi hua");
+      }
+      videoRef.current.srcObject = stream;
+      await videoRef.current.play();
+      // wait 1.5s for camera to stabilize
+      await new Promise((r) => setTimeout(r, 1500));
+      const desc = await captureDescriptor(videoRef.current);
+      if (!desc) {
+        toast.error("Face detect nahi hua");
+        return;
+      }
+      const emps = getEmployees().filter((e) => e.active && e.face_descriptor);
+      const m = matchDescriptor(
+        desc,
+        emps.map((e) => ({ id: e.id, descriptor: e.face_descriptor! })),
+      );
+      if (!m) {
+        toast.error("Koi worker match nahi hua");
+        return;
+      }
+      const emp = emps.find((e) => e.id === m.id);
+      if (emp) {
+        await markFor(emp, "face");
+      }
     } catch (e) {
       toast.error("Camera error: " + (e as Error).message);
-      setBusy("");
+    } finally {
+      stream?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+      if (videoRef.current) videoRef.current.srcObject = null;
       setShowCam(false);
+      setBusy("");
     }
   };
 
@@ -122,7 +142,7 @@ export function QuickAttendance({
           </div>
         </div>
         <div className="flex gap-2">
-          <Button onClick={tryFingerprint} disabled={!!busy} size="sm">
+          <Button type="button" onClick={tryFingerprint} disabled={!!busy} size="sm">
             {busy === "fingerprint" ? (
               <Loader2 className="size-4 animate-spin mr-1" />
             ) : (
@@ -130,7 +150,7 @@ export function QuickAttendance({
             )}
             Fingerprint
           </Button>
-          <Button onClick={startFace} disabled={!!busy} size="sm" variant="secondary">
+          <Button type="button" onClick={startFace} disabled={!!busy} size="sm" variant="secondary">
             {busy === "face" ? (
               <Loader2 className="size-4 animate-spin mr-1" />
             ) : (

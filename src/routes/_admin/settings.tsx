@@ -310,17 +310,21 @@ function SettingsPage() {
             <Clock className="size-4 text-primary" />
             <h2 className="font-semibold text-sm">Daily Attendance Time Schedule</h2>
           </div>
-          <label className="flex items-center gap-2 cursor-pointer">
+          <div className="flex items-center gap-2">
             <span className="text-xs text-muted-foreground">Enforce</span>
-            <div
+            <button
+              type="button"
+              role="switch"
+              aria-checked={schedule.enforce}
+              aria-label="Enforce attendance time schedule"
               onClick={() => setSchedule((s) => ({ ...s, enforce: !s.enforce }))}
-              className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer ${schedule.enforce ? "bg-primary" : "bg-muted"}`}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${schedule.enforce ? "bg-primary" : "bg-muted"}`}
             >
               <span
-                className={`inline-block size-3.5 rounded-full bg-white shadow transition-transform ${schedule.enforce ? "translate-x-4" : "translate-x-1"}`}
+                className={`inline-block size-4 rounded-full bg-white shadow transition-transform ${schedule.enforce ? "translate-x-6" : "translate-x-1"}`}
               />
-            </div>
-          </label>
+            </button>
+          </div>
         </div>
 
         {schedule.enforce && (
@@ -442,17 +446,21 @@ function SettingsPage() {
             <h2 className="font-semibold text-sm">Google Sheets Auto-Sync</h2>
           </div>
           {settings.spreadsheet_id && (
-            <label className="flex items-center gap-2 cursor-pointer">
+            <div className="flex items-center gap-2">
               <span className="text-xs text-muted-foreground">Auto-sync</span>
-              <div
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.sheets_sync_enabled ?? true}
+                aria-label="Google Sheets auto-sync"
                 onClick={() => toggleSync(!(settings.sheets_sync_enabled ?? true))}
-                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${(settings.sheets_sync_enabled ?? true) ? "bg-primary" : "bg-muted"}`}
+                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${(settings.sheets_sync_enabled ?? true) ? "bg-primary" : "bg-muted"}`}
               >
                 <span
-                  className={`inline-block size-3.5 rounded-full bg-white shadow transition-transform ${(settings.sheets_sync_enabled ?? true) ? "translate-x-4" : "translate-x-1"}`}
+                  className={`inline-block size-4 rounded-full bg-white shadow transition-transform ${(settings.sheets_sync_enabled ?? true) ? "translate-x-6" : "translate-x-1"}`}
                 />
-              </div>
-            </label>
+              </button>
+            </div>
           )}
         </div>
 

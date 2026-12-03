@@ -21,6 +21,16 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Switch } from "@/components/ui/switch";
 import { Pencil, Trash2, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -39,6 +49,7 @@ export const Route = createFileRoute("/_admin/tempos")({
 function TemposPage() {
   const [tempos, setTempos] = useState<Tempo[]>([]);
   const [editing, setEditing] = useState<Partial<Tempo> | null>(null);
+  const [deletingTempo, setDeletingTempo] = useState<Tempo | null>(null);
 
   const reload = () => setTempos(getTempos());
   useEffect(() => {
@@ -60,10 +71,11 @@ function TemposPage() {
     reload();
   };
 
-  const remove = async (id: string) => {
-    if (!confirm("Delete tempo?")) return;
-    await deleteTempo(id);
+  const confirmRemove = async () => {
+    if (!deletingTempo) return;
+    await deleteTempo(deletingTempo.id);
     toast.success("Tempo deleted");
+    setDeletingTempo(null);
     reload();
   };
 
@@ -76,12 +88,12 @@ function TemposPage() {
             {tempos.filter((t) => t.active).length} active vehicles
           </p>
         </div>
-        <Button onClick={() => setEditing({ active: true })}>
+        <Button type="button" onClick={() => setEditing({ active: true })}>
           <Plus className="size-4 mr-1" /> Add Tempo
         </Button>
       </div>
 
-      <Card>
+      <Card className="overflow-x-auto">
         <Table>
           <TableHeader>
             <TableRow>
@@ -98,10 +110,15 @@ function TemposPage() {
                   {t.active ? <Badge>Active</Badge> : <Badge variant="destructive">Inactive</Badge>}
                 </TableCell>
                 <TableCell className="text-right space-x-1">
-                  <Button size="sm" variant="ghost" onClick={() => setEditing(t)}>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(t)}>
                     <Pencil className="size-4" />
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => remove(t.id)}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setDeletingTempo(t)}
+                  >
                     <Trash2 className="size-4 text-destructive" />
                   </Button>
                 </TableCell>
@@ -119,7 +136,7 @@ function TemposPage() {
       </Card>
 
       <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className="max-w-sm max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editing?.id ? "Edit Tempo" : "Add Tempo"}</DialogTitle>
           </DialogHeader>
@@ -143,13 +160,30 @@ function TemposPage() {
             </div>
           )}
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setEditing(null)}>
+            <Button type="button" variant="ghost" onClick={() => setEditing(null)}>
               Cancel
             </Button>
-            <Button onClick={save}>Save</Button>
+            <Button type="button" onClick={save}>
+              Save
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog open={!!deletingTempo} onOpenChange={(o) => !o && setDeletingTempo(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Tempo Delete Karein?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deletingTempo?.vehicle_number} ko fleet list se hatana chahte hain?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmRemove}>Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

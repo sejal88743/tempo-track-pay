@@ -14,6 +14,16 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
   CheckCircle2,
   XCircle,
   Clock3,
@@ -76,6 +86,7 @@ function AttendancePage() {
   const [nameSearch, setNameSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isSaving, setIsSaving] = useState(false);
+  const [confirmAllAbsentOpen, setConfirmAllAbsentOpen] = useState(false);
 
   const normalizedCurrentDate = normalizeDate(date) || todayISO();
   const isSelectedSunday = isSunday(normalizedCurrentDate);
@@ -170,7 +181,7 @@ function AttendancePage() {
   };
 
   const markAllAbsent = async () => {
-    if (!confirm(`Sabhi ${employees.length} workers ko ABSENT mark karein?`)) return;
+    setConfirmAllAbsentOpen(false);
     const norm = normalizeDate(date) || todayISO();
     const records: AttendanceRecord[] = employees.map((e) => {
       const cur = attMap.get(e.id);
@@ -308,7 +319,13 @@ function AttendancePage() {
           <Button size="sm" variant="outline" onClick={markAllPresent} disabled={isSaving}>
             <CheckCircle2 className="size-3.5 mr-1 text-green-600" /> Sab Present (⚡ Batch)
           </Button>
-          <Button size="sm" variant="outline" onClick={markAllAbsent} disabled={isSaving}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setConfirmAllAbsentOpen(true)}
+            disabled={isSaving}
+          >
             <XCircle className="size-3.5 mr-1 text-red-500" /> Sab Absent (⚡ Batch)
           </Button>
           <Button
@@ -802,6 +819,22 @@ function AttendancePage() {
           = Saniwar + Somwar dono Present hone par Sunday auto Present
         </span>
       </div>
+
+      <AlertDialog open={confirmAllAbsentOpen} onOpenChange={setConfirmAllAbsentOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Sabhi Workers Ko Absent Mark Karein?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {normalizedCurrentDate} ke liye sabhi {employees.length} workers ko ABSENT mark kiya
+              jayega.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={markAllAbsent}>Sab Absent Mark Karein</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

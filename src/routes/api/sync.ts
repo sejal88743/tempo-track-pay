@@ -1,14 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
-import {
-  broadcastDataChange,
-  getDataRevision,
-  query as dbQuery,
-  queryOne as dbQueryOne,
-  execute as dbExecute,
-  subscribeToDataChanges,
-} from "@/integrations/supabase/client.server";
-import { getSession } from "@/lib/session.server";
+
+const loadDb = () => import("@/integrations/supabase/client.server");
+const loadSession = () => import("@/lib/session.server");
 
 const collections = [
   "employees",
@@ -33,6 +27,10 @@ function jsonError(message: string, status = 400) {
 }
 
 async function snapshot() {
+  const [{ getSession }, { getDataRevision, query: dbQuery }] = await Promise.all([
+    loadSession(),
+    loadDb(),
+  ]);
   const session = await getSession();
   const isAdmin = session?.role === "admin";
   const [employees, attendance, leaves, advances, salaries, tempos, settings] = await Promise.all([
@@ -70,6 +68,7 @@ async function snapshot() {
 }
 
 async function canWrite(collection: Collection, payload: unknown) {
+  const [{ getSession }, { queryOne: dbQueryOne }] = await Promise.all([loadSession(), loadDb()]);
   const session = await getSession();
   if (session?.role === "admin") return true;
   if (collection === "attendance") return true;
@@ -87,6 +86,7 @@ async function canWrite(collection: Collection, payload: unknown) {
 
 async function upsert(collection: Collection, payload: unknown) {
   if (!payload || typeof payload !== "object") throw new Error("Invalid sync payload.");
+  const { queryOne: dbQueryOne } = await loadDb();
   const row = payload as Record<string, unknown>;
 
   if (collection === "employees") {
@@ -266,6 +266,8 @@ async function handleMutation(request: Request) {
   const { operation, collection, payload, id } = parsed.data;
   if (!(await canWrite(collection, payload))) return jsonError("UNAUTHORIZED", 401);
 
+  const { broadcastDataChange, queryOne: dbQueryOne, execute: dbExecute } = await loadDb();
+
   if (operation === "delete") {
     if (!id) return jsonError("Delete id is required.");
     const existing = await dbQueryOne<Record<string, unknown>>(
@@ -282,7 +284,8 @@ async function handleMutation(request: Request) {
   return Response.json({ data: result });
 }
 
-function streamResponse() {
+async function streamResponse() {
+  const { getDataRevision, subscribeToDataChanges } = await loadDb();
   let unsubscribe = () => {};
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   const stream = new ReadableStream({

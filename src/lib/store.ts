@@ -550,8 +550,10 @@ export async function fetchAttendanceForMonth(monthKey: string): Promise<boolean
   if (!sb || !isBrowser) return false;
   try {
     const normMonth = monthKey.trim().slice(0, 7);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(normMonth)) return false;
+    const lastDay = daysInMonth(normMonth);
     const startDate = `${normMonth}-01`;
-    const endDate = `${normMonth}-31`;
+    const endDate = `${normMonth}-${String(lastDay).padStart(2, "0")}`;
     const { data, error } = await sb
       .from("attendance")
       .select("*")
@@ -600,6 +602,7 @@ export async function fetchAttendanceForYear(yearStr: string): Promise<boolean> 
   if (!sb || !isBrowser) return false;
   try {
     const y = yearStr.trim().slice(0, 4);
+    if (!/^\d{4}$/.test(y)) return false;
     const startDate = `${y}-01-01`;
     const endDate = `${y}-12-31`;
     const { data, error } = await sb
@@ -2125,9 +2128,14 @@ export function updateSettings(patch: Partial<AppSettings>) {
 // ---------- admin session (still local — this is per-device auth token) ----------
 
 const ADMIN_SESSION_KEY = "tsa_admin_session";
+let memoryAdminSessionExpiry = 0;
+
 // Session-scoped: app band karke dobara kholne par password fir se daalna padega.
 export function isAdminLoggedIn(): boolean {
   if (!isBrowser) return false;
+  if (memoryAdminSessionExpiry > Date.now()) {
+    return true;
+  }
   try {
     // Purane persistent sessions saaf kar do
     localStorage.removeItem(ADMIN_SESSION_KEY);
@@ -2136,11 +2144,13 @@ export function isAdminLoggedIn(): boolean {
     const { expiry } = JSON.parse(raw);
     if (!expiry || Date.now() > expiry) {
       sessionStorage.removeItem(ADMIN_SESSION_KEY);
+      memoryAdminSessionExpiry = 0;
       return false;
     }
+    memoryAdminSessionExpiry = expiry;
     return true;
   } catch {
-    return false;
+    return memoryAdminSessionExpiry > Date.now();
   }
 }
 export function setAdminLoggedIn(v: boolean) {
@@ -2148,17 +2158,49 @@ export function setAdminLoggedIn(v: boolean) {
   if (v) {
     // 12 ghante ki working session, tab band hote hi khatam
     const expiry = Date.now() + 12 * 60 * 60 * 1000;
-    sessionStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify({ expiry }));
+    memoryAdminSessionExpiry = expiry;
+    try {
+      sessionStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify({ expiry }));
+    } catch {
+      /* mobile private mode / restricted storage: memoryAdminSessionExpiry already set */
+    }
   } else {
-    sessionStorage.removeItem(ADMIN_SESSION_KEY);
-    localStorage.removeItem(ADMIN_SESSION_KEY);
+    memoryAdminSessionExpiry = 0;
+    try {
+      sessionStorage.removeItem(ADMIN_SESSION_KEY);
+    } catch {
+      /* ignore */
+    }
+    try {
+      localStorage.removeItem(ADMIN_SESSION_KEY);
+    } catch {
+      /* ignore */
+    }
   }
 }
 
 // ---------- util ----------
 
 export function newId(): string {
-  return crypto.randomUUID();
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+      bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    }
+  } catch {
+    /* fallback below */
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
 }
 export function todayString(): string {
   const istMs = Date.now() + 5.5 * 60 * 60 * 1000;

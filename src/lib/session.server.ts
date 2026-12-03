@@ -1,9 +1,13 @@
 import { getCookie, setCookie, deleteCookie } from "@tanstack/react-start/server";
-import { query, queryOne, execute } from "@/integrations/supabase/client.server";
-import { randomBytes } from "crypto";
 
 const COOKIE = "tsa_session";
 const MAX_AGE = 60 * 60 * 12; // 12h
+
+function generateSessionToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 export type SessionRow = {
   token: string;
@@ -18,7 +22,8 @@ export async function createSession(input: {
   subject_id?: string | null;
   display_name?: string | null;
 }) {
-  const token = randomBytes(32).toString("hex");
+  const { execute } = await import("@/integrations/supabase/client.server");
+  const token = generateSessionToken();
   const expires = new Date(Date.now() + MAX_AGE * 1000);
   await execute(
     `INSERT INTO sessions (token, role, subject_id, display_name, expires_at)
@@ -44,6 +49,7 @@ export async function createSession(input: {
 export async function getSession(): Promise<SessionRow | null> {
   const token = getCookie(COOKIE);
   if (!token) return null;
+  const { queryOne, execute } = await import("@/integrations/supabase/client.server");
   const row = await queryOne<SessionRow>(
     `SELECT token, role, subject_id, display_name, expires_at
      FROM sessions WHERE token = $1`,
@@ -59,7 +65,10 @@ export async function getSession(): Promise<SessionRow | null> {
 
 export async function destroySession() {
   const token = getCookie(COOKIE);
-  if (token) await execute(`DELETE FROM sessions WHERE token = $1`, [token]);
+  if (token) {
+    const { execute } = await import("@/integrations/supabase/client.server");
+    await execute(`DELETE FROM sessions WHERE token = $1`, [token]);
+  }
   deleteCookie(COOKIE, { path: "/" });
 }
 

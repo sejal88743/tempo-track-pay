@@ -216,6 +216,10 @@ function WorkerPage() {
     // Always release any previous stream first — some devices refuse a second
     // getUserMedia while the old track is still live (black screen on retry).
     stopCamera();
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      toast.error("Is device/browser mein camera support nahi hai. HTTPS browser use karein.");
+      return null;
+    }
     try {
       return await navigator.mediaDevices.getUserMedia({
         video: { facingMode: face, width: { ideal: 1280 }, height: { ideal: 720 } },
@@ -739,7 +743,7 @@ function WorkerPage() {
             </div>
             <div
               className="relative mx-auto w-full rounded-2xl overflow-hidden bg-black border-2 border-white/20"
-              style={{ aspectRatio: "3/4", maxHeight: "55vh" }}
+              style={{ aspectRatio: "3/4", maxHeight: "min(48dvh, 380px)" }}
             >
               <video
                 ref={videoRef}
@@ -817,7 +821,7 @@ function WorkerPage() {
             </div>
             <div
               className="relative mx-auto w-full rounded-2xl overflow-hidden bg-black border-2 border-green-500/40"
-              style={{ aspectRatio: "3/4", maxHeight: "55vh" }}
+              style={{ aspectRatio: "3/4", maxHeight: "min(48dvh, 380px)" }}
             >
               <video
                 ref={videoRef}

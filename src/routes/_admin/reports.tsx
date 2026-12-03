@@ -513,15 +513,13 @@ function MonthlyMatrix({ month, editMode }: { month: string; editMode: boolean }
   };
 
   const printMatrix = () => {
-    const printWindow = window.open("", "_blank");
-    if (!printWindow) return;
     const tableHtml = tableRef.current?.innerHTML ?? "";
     const [y, mo] = month.split("-").map(Number);
     const monthName = new Date(y, mo - 1, 1).toLocaleString("en-IN", {
       month: "long",
       year: "numeric",
     });
-    printWindow.document.write(`
+    const html = `
       <html><head><title>Attendance — ${monthName}</title>
       <style>
         body { font-family: Arial, sans-serif; font-size: 10px; }
@@ -543,11 +541,46 @@ function MonthlyMatrix({ month, editMode }: { month: string; editMode: boolean }
         </p>
         ${tableHtml}
       </body></html>
-    `);
-    printWindow.document.close();
-    printWindow.focus();
-    printWindow.print();
-    printWindow.close();
+    `;
+
+    const printWindow = window.open("", "_blank");
+    if (printWindow) {
+      printWindow.document.write(html);
+      printWindow.document.close();
+      printWindow.focus();
+      printWindow.print();
+      printWindow.close();
+      return;
+    }
+
+    // Fallback for mobile browsers / embedded WebViews blocking window.open
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    document.body.appendChild(iframe);
+    const doc = iframe.contentDocument ?? iframe.contentWindow?.document;
+    if (!doc || !iframe.contentWindow) {
+      document.body.removeChild(iframe);
+      window.print();
+      return;
+    }
+    doc.open();
+    doc.write(html);
+    doc.close();
+    setTimeout(() => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } finally {
+        setTimeout(() => {
+          iframe.parentNode?.removeChild(iframe);
+        }, 1000);
+      }
+    }, 150);
   };
 
   return (
@@ -582,8 +615,8 @@ function MonthlyMatrix({ month, editMode }: { month: string; editMode: boolean }
           <div className="flex items-center gap-2 bg-amber-50 border border-amber-300 text-amber-900 text-xs px-3 py-1.5 rounded-lg ml-auto font-medium">
             <Pencil className="size-3.5 text-amber-600" />
             <span>
-              Edit Mode ON: Single click = Absent (0) | Double click = Present (1) | Header Click =
-              Bulk Day Mark
+              Edit Mode ON: Cell tap karein (Present → Half → Absent → Clear) | Header Click = Bulk
+              Day Mark
             </span>
           </div>
         )}
@@ -695,7 +728,7 @@ function MonthlyMatrix({ month, editMode }: { month: string; editMode: boolean }
       {/* Monthly Matrix Table with Guaranteed Sticky Date Header */}
       <div
         ref={tableRef}
-        className="overflow-auto rounded-md border shadow-xs max-h-[calc(100vh-270px)] relative bg-background"
+        className="overflow-auto rounded-md border shadow-xs max-h-[65dvh] min-h-[280px] relative bg-background"
       >
         <table className="border-collapse text-xs min-w-max w-full">
           {/* THEAD with sticky top-0 */}
@@ -1501,13 +1534,24 @@ function PasswordModal({ onSuccess, onClose }: { onSuccess: () => void; onClose:
   };
 
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-      <div className="bg-card text-card-foreground rounded-2xl shadow-2xl w-full max-w-xs p-6 space-y-4 border">
+    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4 overflow-y-auto">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          check();
+        }}
+        className="bg-card text-card-foreground rounded-2xl shadow-2xl w-full max-w-xs max-h-[90dvh] overflow-y-auto p-6 space-y-4 border"
+      >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 font-bold text-lg">
             <Lock className="size-5 text-amber-500" /> Edit Mode Unlock
           </div>
-          <button onClick={onClose} className="text-muted-foreground hover:text-foreground">
+          <button
+            type="button"
+            aria-label="Close password prompt"
+            onClick={onClose}
+            className="p-1 text-muted-foreground hover:text-foreground"
+          >
             <X className="size-5" />
           </button>
         </div>
@@ -1519,26 +1563,24 @@ function PasswordModal({ onSuccess, onClose }: { onSuccess: () => void; onClose:
           type="password"
           placeholder="Enter Admin Password"
           value={pw}
-          autoFocus
           onChange={(e) => {
             setPw(e.target.value);
             setError(false);
           }}
-          onKeyDown={(e) => e.key === "Enter" && check()}
           className={error ? "border-red-500 focus-visible:ring-red-500" : ""}
         />
         {error && (
           <p className="text-xs text-red-500">Galat password. Kripya sahi password daalein.</p>
         )}
         <div className="flex gap-2">
-          <Button variant="outline" className="flex-1" onClick={onClose}>
+          <Button type="button" variant="outline" className="flex-1" onClick={onClose}>
             Cancel
           </Button>
-          <Button className="flex-1" onClick={check}>
+          <Button type="submit" className="flex-1">
             Unlock
           </Button>
         </div>
-      </div>
+      </form>
     </div>
   );
 }
@@ -2006,6 +2048,7 @@ function ReportsPage() {
         {/* Tab switcher & Edit Mode button */}
         <div className="flex gap-2 border-b border-border/60 pb-0 items-end flex-wrap">
           <button
+            type="button"
             onClick={() => setTab("matrix")}
             className={`flex items-center gap-2 px-4 py-2 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
               tab === "matrix"
@@ -2016,6 +2059,7 @@ function ReportsPage() {
             <CalendarDays className="size-4" /> Monthly Matrix
           </button>
           <button
+            type="button"
             onClick={() => setTab("yearly")}
             className={`flex items-center gap-2 px-4 py-2 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
               tab === "yearly"
@@ -2026,6 +2070,7 @@ function ReportsPage() {
             <Calendar className="size-4" /> 1-Year Attendance
           </button>
           <button
+            type="button"
             onClick={() => setTab("daily")}
             className={`flex items-center gap-2 px-4 py-2 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
               tab === "daily"
@@ -2039,6 +2084,7 @@ function ReportsPage() {
           {/* Edit mode toggle — only on monthly matrix */}
           {tab === "matrix" && (
             <button
+              type="button"
               onClick={handleEditToggle}
               className={`ml-auto mb-1 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
                 editMode

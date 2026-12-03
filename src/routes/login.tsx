@@ -26,6 +26,7 @@ import {
   refreshCloud,
   setAdminLoggedIn,
   hydrate,
+  waitForInitialHydration,
   useCloudSync,
 } from "@/lib/store";
 import { loadModels, captureDescriptor, distance } from "@/lib/face-recognition";
@@ -43,6 +44,28 @@ export const Route = createFileRoute("/login")({
 type LoginMode = "face" | "password";
 type Facing = "user" | "environment";
 
+async function openCameraWithFallback(facing: Facing): Promise<MediaStream> {
+  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+    throw new Error(
+      "Is browser/device mein camera support ya permission nahi hai. HTTPS ya Password Login use karein.",
+    );
+  }
+  const attempts: MediaStreamConstraints[] = [
+    { video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+    { video: { facingMode: facing }, audio: false },
+    { video: true, audio: false },
+  ];
+  let lastErr: unknown;
+  for (const constraints of attempts) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error("Camera start nahi ho paya");
+}
+
 function LoginPage() {
   useCloudSync();
   const navigate = useNavigate();
@@ -59,6 +82,7 @@ function LoginPage() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const scanLoopActive = useRef(false);
+  const navTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const settings = getSettings();
   const hasAdminFace =
@@ -71,6 +95,12 @@ function LoginPage() {
     } else {
       hydrate(true).catch(() => {});
     }
+    return () => {
+      if (navTimerRef.current) {
+        clearTimeout(navTimerRef.current);
+        navTimerRef.current = null;
+      }
+    };
   }, [navigate]);
 
   const openAdminModal = () => {
@@ -86,6 +116,9 @@ function LoginPage() {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
     }
     setCamReady(false);
   }, []);
@@ -104,13 +137,20 @@ function LoginPage() {
       try {
         setFaceStatus("Face detection model load ho raha hai...");
         await loadModels();
-        if (cancelled) return;
+      } catch (err) {
+        if (!cancelled) {
+          const msg = err instanceof Error ? err.message : "Model load failed";
+          setFaceStatus("Face model load nahi hua. Password Login use karein.");
+          toast.error("Face model load error: " + msg);
+        }
+        return;
+      }
 
+      if (cancelled) return;
+
+      try {
         setFaceStatus("Camera start ho raha hai...");
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } },
-          audio: false,
-        });
+        const stream = await openCameraWithFallback(facing);
 
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
@@ -133,43 +173,49 @@ function LoginPage() {
 
         while (scanLoopActive.current && !cancelled) {
           if (videoRef.current && videoRef.current.readyState >= 2) {
-            const desc = await captureDescriptor(videoRef.current);
-            if (desc && scanLoopActive.current && !cancelled) {
-              const dist = distance(desc, savedDescriptor);
-              if (dist <= 0.48) {
-                consecutiveMatches++;
-                setFaceStatus("Verifying face...");
-                if (consecutiveMatches >= 1) {
-                  // Verified!
-                  scanLoopActive.current = false;
-                  setVerifiedSuccess(true);
-                  setFaceStatus("✅ Admin Face Verified! App khul raha hai...");
+            try {
+              const desc = await captureDescriptor(videoRef.current);
+              if (desc && scanLoopActive.current && !cancelled) {
+                const dist = distance(desc, savedDescriptor);
+                if (dist <= 0.48) {
+                  consecutiveMatches++;
+                  setFaceStatus("Verifying face...");
+                  if (consecutiveMatches >= 1) {
+                    // Verified!
+                    scanLoopActive.current = false;
+                    setVerifiedSuccess(true);
+                    setFaceStatus("✅ Admin Face Verified! App khul raha hai...");
 
-                  try {
-                    await adminFaceLogin({ data: { descriptor: Array.from(desc) } });
-                  } catch {
-                    // Fallback to local session if offline
+                    try {
+                      await adminFaceLogin({ data: { descriptor: Array.from(desc) } });
+                    } catch {
+                      // Fallback to local session if offline
+                    }
+                    setAdminLoggedIn(true);
+                    void refreshCloud().catch(() => undefined);
+                    toast.success("Welcome, Admin! (Face Verified)");
+                    if (navTimerRef.current) clearTimeout(navTimerRef.current);
+                    navTimerRef.current = setTimeout(() => {
+                      navigate({ to: "/dashboard" });
+                    }, 400);
+                    break;
                   }
-                  setAdminLoggedIn(true);
-                  void refreshCloud().catch(() => undefined);
-                  toast.success("Welcome, Admin! (Face Verified)");
-                  setTimeout(() => {
-                    navigate({ to: "/dashboard" });
-                  }, 400);
-                  break;
+                } else {
+                  consecutiveMatches = 0;
+                  setFaceStatus("Face match nahi hua. Seedha camera mein dekhein.");
                 }
-              } else {
-                consecutiveMatches = 0;
-                setFaceStatus("Face match nahi hua. Seedha camera mein dekhein.");
               }
+            } catch {
+              /* ignore single frame capture error and continue scanning */
             }
           }
           await new Promise((r) => setTimeout(r, 200));
         }
       } catch (err) {
         if (!cancelled) {
-          setFaceStatus("Camera error: " + (err as Error).message);
-          toast.error("Camera access nahi mila: " + (err as Error).message);
+          const msg = err instanceof Error ? err.message : "Camera error";
+          setFaceStatus("Camera error: " + msg);
+          toast.error("Camera access nahi mila: " + msg);
         }
       }
     };
@@ -196,11 +242,22 @@ function LoginPage() {
     setLoading(true);
 
     const inputClean = pw.trim();
-    const savedSecret = (
-      getSettings()?.admin_secret ||
-      getSettings()?.admin_password ||
-      "MANOJ"
-    ).trim();
+    const checkLocalAllowed = (s: ReturnType<typeof getSettings>) => {
+      const secrets = [
+        s?.admin_secret?.trim(),
+        s?.admin_password?.trim(),
+        "MANOJ",
+        "ADMIN",
+        "ADMIN123",
+        "123456",
+      ].filter((v): v is string => Boolean(v));
+      const allowed = new Set<string>();
+      for (const sec of secrets) {
+        allowed.add(sec);
+        allowed.add(sec.toUpperCase());
+      }
+      return allowed.has(inputClean) || allowed.has(inputClean.toUpperCase());
+    };
 
     try {
       await adminLogin({ data: { password: inputClean } });
@@ -208,22 +265,31 @@ function LoginPage() {
       void refreshCloud().catch(() => undefined);
       toast.success("Welcome, Admin!");
       setShowAdminModal(false);
+      setPw("");
       navigate({ to: "/dashboard" });
     } catch (error) {
-      const allowed = new Set([
-        savedSecret,
-        savedSecret.toUpperCase(),
-        "MANOJ",
-        "ADMIN",
-        "ADMIN123",
-        "123456",
-      ]);
-
-      if (allowed.has(inputClean) || allowed.has(inputClean.toUpperCase())) {
+      if (checkLocalAllowed(getSettings())) {
         setAdminLoggedIn(true);
         void refreshCloud().catch(() => undefined);
         toast.success("Welcome, Admin!");
         setShowAdminModal(false);
+        setPw("");
+        navigate({ to: "/dashboard" });
+        return;
+      }
+
+      // Wait briefly for initial Supabase hydration in case user submitted before settings arrived
+      await Promise.race([
+        waitForInitialHydration().catch(() => false),
+        new Promise((r) => setTimeout(r, 3000)),
+      ]);
+
+      if (checkLocalAllowed(getSettings())) {
+        setAdminLoggedIn(true);
+        void refreshCloud().catch(() => undefined);
+        toast.success("Welcome, Admin!");
+        setShowAdminModal(false);
+        setPw("");
         navigate({ to: "/dashboard" });
       } else {
         toast.error(
@@ -236,6 +302,10 @@ function LoginPage() {
   };
 
   const closeModal = () => {
+    if (navTimerRef.current) {
+      clearTimeout(navTimerRef.current);
+      navTimerRef.current = null;
+    }
     stopCamera();
     setShowAdminModal(false);
     setVerifiedSuccess(false);
@@ -243,10 +313,11 @@ function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 flex flex-col select-none">
+    <div className="min-h-[100dvh] bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 flex flex-col">
       {/* Top-right admin button */}
       <div className="flex justify-end p-3 sm:p-4">
         <Button
+          type="button"
           variant="ghost"
           size="sm"
           className="text-white/70 hover:text-white hover:bg-white/10 text-xs font-medium px-3 py-1.5 rounded-full border border-white/10 flex items-center gap-1.5 transition-colors"
@@ -271,6 +342,7 @@ function LoginPage() {
 
         <div className="w-full max-w-xs">
           <button
+            type="button"
             onClick={() => navigate({ to: "/worker" })}
             className="w-full bg-blue-600 hover:bg-blue-500 active:scale-95 rounded-2xl p-6 flex flex-col items-center gap-3 transition-all shadow-xl shadow-blue-600/20 text-white"
           >
@@ -290,12 +362,12 @@ function LoginPage() {
       {/* Admin login modal */}
       {showAdminModal && (
         <div
-          className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in duration-200 overflow-y-auto"
           onClick={(e) => {
             if (e.target === e.currentTarget) closeModal();
           }}
         >
-          <Card className="w-full max-w-sm p-6 shadow-2xl border border-white/10 bg-slate-800 text-white rounded-2xl">
+          <Card className="w-full max-w-sm max-h-[90dvh] overflow-y-auto p-6 shadow-2xl border border-white/10 bg-slate-800 text-white rounded-2xl">
             <div className="flex flex-col items-center gap-1.5 mb-5">
               <div className="size-12 rounded-xl bg-primary/20 flex items-center justify-center">
                 <ShieldCheck className="size-6 text-primary" />
@@ -312,7 +384,7 @@ function LoginPage() {
                   setMode("face");
                   setVerifiedSuccess(false);
                 }}
-                className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-medium rounded-md transition-colors ${
                   mode === "face"
                     ? "bg-primary text-white shadow"
                     : "text-white/60 hover:text-white"
@@ -327,7 +399,7 @@ function LoginPage() {
                   stopCamera();
                   setMode("password");
                 }}
-                className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-medium rounded-md transition-colors ${
                   mode === "password"
                     ? "bg-primary text-white shadow"
                     : "text-white/60 hover:text-white"
@@ -386,7 +458,7 @@ function LoginPage() {
                           type="button"
                           size="sm"
                           variant="secondary"
-                          className="absolute top-2 right-2 h-7 px-2 bg-slate-900/80 hover:bg-slate-900 text-white text-xs border border-white/10"
+                          className="absolute top-2 right-2 h-8 px-2.5 bg-slate-900/80 hover:bg-slate-900 text-white text-xs border border-white/10"
                           onClick={() => {
                             stopCamera();
                             setFacing((f) => (f === "user" ? "environment" : "user"));
@@ -439,23 +511,23 @@ function LoginPage() {
                       value={pw}
                       onChange={(e) => setPw(e.target.value)}
                       placeholder="Enter Admin Password"
-                      className="bg-white/10 border-white/20 text-white placeholder:text-white/30 focus:border-primary pl-9 pr-9 h-10 text-sm"
+                      className="bg-white/10 border-white/20 text-white placeholder:text-white/30 focus:border-primary pl-9 pr-10 h-11 text-base sm:text-sm"
                       autoComplete="current-password"
-                      autoFocus
                       required
                     />
                     <Lock className="size-4 text-white/40 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <button
                       type="button"
+                      aria-label={showPassword ? "Hide password" : "Show password"}
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-white/40 hover:text-white"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 text-white/50 hover:text-white"
                     >
                       {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                     </button>
                   </div>
                 </div>
 
-                <Button type="submit" className="w-full h-10 font-semibold" disabled={loading}>
+                <Button type="submit" className="w-full h-11 font-semibold" disabled={loading}>
                   <ShieldCheck className="size-4 mr-2" />
                   {loading ? "Verifying…" : "Login"}
                 </Button>
@@ -466,7 +538,7 @@ function LoginPage() {
               <Button
                 type="button"
                 variant="ghost"
-                className="w-full text-white/50 hover:text-white text-xs h-8"
+                className="w-full text-white/50 hover:text-white text-xs h-9"
                 onClick={closeModal}
               >
                 Cancel

@@ -44,11 +44,14 @@ function AdminLayout() {
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [authorized, setAuthorized] = useState(false);
 
   // Client-side auth guard — avoids SSR/client hydration mismatch
   useEffect(() => {
     setMounted(true);
-    if (!isAdminLoggedIn()) {
+    const loggedIn = isAdminLoggedIn();
+    setAuthorized(loggedIn);
+    if (!loggedIn) {
       navigate({ to: "/login" });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -56,6 +59,7 @@ function AdminLayout() {
 
   // Auto attendance rules: Sunday rule + 7 PM auto-absent (har 5 min check)
   useEffect(() => {
+    if (!authorized) return;
     let stop = false;
     const run = async () => {
       if (stop) return;
@@ -69,16 +73,17 @@ function AdminLayout() {
       clearTimeout(t0);
       clearInterval(iv);
     };
-  }, []);
+  }, [authorized]);
 
   const currentPage = NAV.find((n) => loc.pathname === n.to || loc.pathname.startsWith(n.to + "/"));
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
+    <div className="min-h-[100dvh] flex flex-col bg-background">
       {/* ── Top Header (mobile + desktop) ── */}
       <header className="sticky top-0 z-40 h-11 bg-sidebar text-sidebar-foreground flex items-center px-2 border-b border-sidebar-border shrink-0">
         {/* Hamburger (mobile) */}
         <button
+          type="button"
           className="md:hidden p-1.5 rounded hover:bg-sidebar-accent"
           onClick={() => setMenuOpen((v) => !v)}
           aria-label="Open navigation menu"
@@ -130,6 +135,7 @@ function AdminLayout() {
             <ClipboardCheck className="size-3.5" /> Worker
           </Link>
           <button
+            type="button"
             onClick={() => navigate({ to: "/logout" })}
             className="p-1.5 rounded hover:bg-sidebar-accent text-sidebar-foreground/60 hover:text-sidebar-foreground"
             title="Logout"
@@ -187,6 +193,7 @@ function AdminLayout() {
                 <ClipboardCheck className="size-4" /> Worker Portal
               </Link>
               <button
+                type="button"
                 onClick={() => {
                   setMenuOpen(false);
                   navigate({ to: "/logout" });
@@ -203,8 +210,8 @@ function AdminLayout() {
       )}
 
       {/* ── Main Content ── */}
-      <main className="flex-1 overflow-x-auto pb-16 md:pb-0">
-        {mounted ? (
+      <main className="flex-1 overflow-x-auto pb-32 md:pb-4">
+        {mounted && authorized ? (
           <Outlet />
         ) : (
           <div className="p-6 space-y-4 animate-pulse">
@@ -216,7 +223,7 @@ function AdminLayout() {
       </main>
 
       {/* ── Mobile Bottom Navigation ── */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-sidebar border-t border-sidebar-border">
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-sidebar border-t border-sidebar-border pb-[env(safe-area-inset-bottom)]">
         <div className="grid grid-cols-5 h-14">
           {NAV.slice(0, 5).map((n) => {
             const Icon = n.icon;

@@ -94,4 +94,15 @@
   h4 {
     letter-spacing: -0.02em;
   }
+  button,
+  [role="button"],
+  [role="switch"],
+  a,
+  input,
+  select,
+  textarea,
+  label {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
 }
